@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::syntax::SyntaxKind;
 
-pub use crate::syntax::{Edition, Kind, NO_PARENT, NodeId, NodeIndex, Tree};
+pub use crate::syntax::{Edition, Kind, NO_PARENT, NodeId, NodeIndex, Parse, Tree};
 
 /// Kind constants the engine needs, with rust-analyzer's names and values.
 pub mod kinds {
@@ -37,6 +37,11 @@ pub mod kinds {
 /// Parses `source` into a tree. Keywords depend on `edition` (see [`Editions`]).
 pub fn parse(source: &str, edition: Edition) -> Tree {
     crate::syntax::parse(source, edition).tree
+}
+
+/// Parses `source` keeping the macro overlay (pattern rules match inside macro arguments).
+pub fn parse_full(source: &str, edition: Edition) -> Parse {
+    crate::syntax::parse(source, edition)
 }
 
 /// Per-crate editions: the `edition` of the nearest `Cargo.toml` above a file, or the latest

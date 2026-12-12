@@ -1,0 +1,8 @@
+pattern `let $P: Option<$T> = $E;`: statement, LET_STMT
+has (stopBy end):
+  kind PATH_TYPE
+2:5-2:30 main LET_STMT `let a: Option<u8> = None;`
+  $P = `a`
+  $T = `u8`
+  $E = `None`
+1 match

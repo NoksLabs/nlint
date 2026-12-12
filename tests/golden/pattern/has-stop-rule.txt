@@ -1,0 +1,8 @@
+// Search the fn body but do not enter closures.
+{
+  "kind": "FN",
+  "has": { "pattern": "$X.unwrap()", "stopBy": { "kind": "CLOSURE_EXPR" } }
+}
+---
+fn direct() { a.unwrap(); }
+fn only_in_closure() { let f = || b.unwrap(); }

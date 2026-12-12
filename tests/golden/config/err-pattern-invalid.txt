@@ -1,0 +1,1 @@
+{ "patterns": [{ "id": "local/a", "pattern": "fn main( {" }] }

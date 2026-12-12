@@ -41,6 +41,16 @@ impl Lexed {
 
 /// Lexes `text` in `edition`.
 pub fn lex(text: &str, edition: Edition) -> Lexed {
+    lex_mode(text, edition, false)
+}
+
+/// Lexes a pattern: like [`lex`], but `$NAME`, `$$$NAME`, `$_` and `$$$` are single `IDENT`
+/// tokens (metavariables), so the grammar accepts them wherever an identifier fits.
+pub fn lex_pattern(text: &str, edition: Edition) -> Lexed {
+    lex_mode(text, edition, true)
+}
+
+fn lex_mode(text: &str, edition: Edition, pattern: bool) -> Lexed {
     let mut conv = Converter {
         text,
         res: Lexed {
@@ -69,7 +79,9 @@ pub fn lex(text: &str, edition: Edition) -> Lexed {
     }
 
     while conv.offset < text.len() {
-        let (raw, len) = Cursor::new(&text[conv.offset..]).advance_token();
+        let mut cursor = Cursor::new(&text[conv.offset..]);
+        cursor.pattern = pattern;
+        let (raw, len) = cursor.advance_token();
         conv.extend_token(raw, len);
     }
     conv.res.start.push(text.len() as u32);
@@ -192,13 +204,19 @@ enum Tok {
 const EOF_CHAR: char = '\0';
 
 struct Cursor<'a> {
+    /// Pattern mode: lex metavariables as identifiers.
+    pattern: bool,
     text: &'a str,
     pos: usize,
 }
 
 impl<'a> Cursor<'a> {
     fn new(text: &'a str) -> Self {
-        Cursor { text, pos: 0 }
+        Cursor {
+            text,
+            pos: 0,
+            pattern: false,
+        }
     }
 
     fn is_eof(&self) -> bool {
@@ -330,6 +348,7 @@ impl<'a> Cursor<'a> {
             '~' => Tok::Punct(TILDE),
             '?' => Tok::Punct(QUESTION),
             ':' => Tok::Punct(COLON),
+            '$' if self.pattern && self.metavariable() => Tok::Ident,
             '$' => Tok::Punct(DOLLAR),
             '=' => Tok::Punct(EQ),
             '!' => Tok::Punct(BANG),
@@ -354,6 +373,33 @@ impl<'a> Cursor<'a> {
             _ => Tok::Unknown,
         };
         (kind, self.pos)
+    }
+
+    /// After `$` in pattern mode: eats the rest of a metavariable (`$X`, `$$$ARGS`, `$_`,
+    /// `$$$`; names are `[A-Z_][A-Z0-9_]*`, as in ast-grep). Returns false, eating nothing,
+    /// when this is not one, so `$x` in a `macro_rules!` pattern stays a literal `$`.
+    fn metavariable(&mut self) -> bool {
+        let save = self.pos;
+        let multi = self.first() == '$' && self.second() == '$';
+        if multi {
+            self.bump();
+            self.bump();
+        }
+        let start = self.pos;
+        while matches!(self.first(), 'A'..='Z' | '0'..='9' | '_') {
+            self.bump();
+        }
+        let name = &self.text[start..self.pos];
+        let valid = if name.is_empty() {
+            multi
+        } else {
+            !name.starts_with(|c: char| c.is_ascii_digit())
+        };
+        if valid && !is_id_continue(self.first()) {
+            return true;
+        }
+        self.pos = save;
+        false
     }
 
     fn line_comment(&mut self) -> Tok {

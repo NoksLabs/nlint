@@ -1,0 +1,3 @@
+error: not a Rust expression, statement, item or type: expected expression (`$x` is not a metavariable: names are uppercase, like `$X` or `$$$ARGS`)
+    foo($x)
+        ^

@@ -1,0 +1,6 @@
+pattern `vec![$$$ITEMS]`: expression, MACRO_EXPR
+2:13-2:23 main MACRO_EXPR `vec![1, 2]`
+  $ITEMS = `1, 2`
+3:19-3:35 overlay assert_eq! MACRO_EXPR `vec![a.unwrap()]`
+  $ITEMS = `a.unwrap()`
+2 matches

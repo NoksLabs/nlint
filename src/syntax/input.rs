@@ -97,10 +97,14 @@ impl Lexed {
                 was_joint = false
             } else if kind == SyntaxKind::IDENT {
                 let token_text = &text[self.range(i)];
-                res.push_ident(
+                // nlint: a `$$$X` metavariable (pattern mode only) is marked with the contextual
+                // kind `DOLLAR` so the grammar can accept it as a whole parameter list.
+                let contextual = if token_text.starts_with("$$$") {
+                    Some(SyntaxKind::DOLLAR)
+                } else {
                     SyntaxKind::from_contextual_keyword(token_text, edition)
-                        .unwrap_or(SyntaxKind::IDENT),
-                )
+                };
+                res.push_ident(contextual.unwrap_or(SyntaxKind::IDENT))
             } else {
                 if was_joint {
                     res.was_joint();

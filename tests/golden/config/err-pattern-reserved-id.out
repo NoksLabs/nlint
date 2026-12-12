@@ -1,0 +1,1 @@
+error: `patterns[0].id`: `nlint/unwrap-used` is reserved for a built-in rule

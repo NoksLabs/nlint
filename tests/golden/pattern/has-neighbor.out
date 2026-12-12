@@ -1,0 +1,8 @@
+kind CALL_EXPR
+has (stopBy neighbor):
+  kind ARG_LIST
+  has (stopBy neighbor):
+    kind LITERAL
+2:5-2:9 main CALL_EXPR `f(1)`
+4:7-4:11 main CALL_EXPR `g(1)`
+2 matches

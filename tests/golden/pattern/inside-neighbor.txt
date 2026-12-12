@@ -1,0 +1,8 @@
+// stopBy defaults to "neighbor": only the direct parent is checked.
+{ "pattern": "$X.unwrap()", "inside": { "kind": "LET_STMT" } }
+---
+fn main() {
+    let a = first.unwrap();
+    let b = Some(second.unwrap());
+    third.unwrap();
+}

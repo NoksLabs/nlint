@@ -1,0 +1,8 @@
+pattern `assert_eq!($A, $B)`: expression, MACRO_EXPR
+2:5-2:30 main MACRO_EXPR `assert_eq!(x.unwrap(), 1)`
+  $A = `x.unwrap()`
+  $B = `1`
+4:5-4:30 main MACRO_EXPR `assert_eq!(v, vec![1, 2])`
+  $A = `v`
+  $B = `vec![1, 2]`
+2 matches

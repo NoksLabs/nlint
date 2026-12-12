@@ -6,24 +6,29 @@
 //!   "types": "auto",
 //!   "rules": { "nlint/unwrap-used": "error", "nlint/dbg-macro": ["warn", { "any": "options" }] },
 //!   "overrides": [{ "files": ["tests/**"], "rules": { "nlint/unwrap-used": "off" } }],
-//!   "ignore": ["generated/", "*.pb.rs"]
+//!   "ignore": ["generated/", "*.pb.rs"],
+//!   "patterns": [{ "id": "local/no-unwrap", "pattern": "$X.unwrap()", "message": "..." }]
 //! }
 //! ```
 //!
 //! A rule setting is a severity (`"off"`, `"warn"`, `"error"`) or `[severity, options]`.
 //! Overrides apply in order to files matching any of their `files` globs; later ones win.
 //! Globs are relative to the directory of the config file (see [`glob`]).
-//! `types` is kept as raw JSON for the type backend (M6). Unknown keys are errors.
+//! `types` is kept as raw JSON for the type backend (M6). `patterns` holds pattern rules
+//! (see [`patterns`]). Unknown keys are errors.
 
 pub mod glob;
+pub mod patterns;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::engine::directives::{builtin, deprecated_message, unknown_message};
 use crate::engine::rules::{DEPRECATED_RULE, UNKNOWN_RULE};
 use crate::engine::{Registry, Reported, Settings, Severity, Span};
 use crate::json::{self, ParseOptions, Value};
+use crate::pattern::PatternRule;
 
 pub use glob::Glob;
 
@@ -45,7 +50,7 @@ pub struct Override {
     pub rules: Vec<RuleSetting>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Config {
     /// The file this was read from; `None` for the default config.
     pub path: Option<PathBuf>,
@@ -56,6 +61,8 @@ pub struct Config {
     pub rules: Vec<RuleSetting>,
     pub overrides: Vec<Override>,
     pub ignore: Vec<Glob>,
+    /// Pattern rules, in config order.
+    pub patterns: Vec<Arc<PatternRule>>,
 }
 
 /// Reads and parses a config file. Errors are prefixed with the path.
@@ -87,6 +94,7 @@ pub fn parse(src: &str) -> Result<Config, String> {
             "types" => config.types = Some(v),
             "rules" => config.rules = rule_settings(&v, "rules")?,
             "ignore" => config.ignore = globs(&v, "ignore")?,
+            "patterns" => config.patterns = patterns::parse(&v, src)?,
             "overrides" => {
                 let Value::Array(items) = v else {
                     return Err("`overrides`: expected an array".to_string());
@@ -178,6 +186,12 @@ impl Config {
         for o in &self.overrides {
             if o.files.iter().any(|g| g.matches(rel, false)) {
                 apply(&o.rules);
+            }
+        }
+        // A pattern rule's `files` limits where it runs, whatever the settings say.
+        for p in &self.patterns {
+            if !p.files.is_empty() && !p.files.iter().any(|g| g.matches(rel, false)) {
+                settings.severities.insert(p.id.clone(), Severity::Off);
             }
         }
         settings

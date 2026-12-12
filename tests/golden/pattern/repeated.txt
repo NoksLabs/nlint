@@ -1,0 +1,10 @@
+$A == $A
+---
+fn main() {
+    if x == x {}
+    if x == y {}
+    if a.b == a . b {}
+    if f(1) == f(2) {}
+    if v[i] == v[i] {}
+    if 1 + 1 == 1 + 1 {}
+}

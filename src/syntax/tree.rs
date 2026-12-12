@@ -31,15 +31,19 @@ pub(crate) fn build_source_file(
     lexed: &Lexed,
     edition: Edition,
 ) -> (Tree, Vec<SyntaxError>) {
+    build_with_entry(source, lexed, edition, grammar::entry::top::source_file)
+}
+
+/// Parses all of `lexed` with `entry` (which must produce one root node) and builds the tree.
+pub(crate) fn build_with_entry(
+    source: String,
+    lexed: &Lexed,
+    edition: Edition,
+    entry: fn(&mut Parser<'_>),
+) -> (Tree, Vec<SyntaxError>) {
     let n = lexed.len();
     let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_parser(
-            lexed,
-            &source,
-            0..n,
-            edition,
-            grammar::entry::top::source_file,
-        )
+        run_parser(lexed, &source, 0..n, edition, entry)
     }));
     let mut sink = TreeSink::new(&source, n);
     match parsed {

@@ -1,0 +1,7 @@
+pattern `$X.unwrap()`: expression, METHOD_CALL_EXPR
+not:
+  inside (stopBy end):
+    pattern `fn main() { $$$ }`: statement, FN
+9:5-9:19 main METHOD_CALL_EXPR `third.unwrap()`
+  $X = `third`
+1 match

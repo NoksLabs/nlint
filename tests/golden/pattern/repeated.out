@@ -1,0 +1,10 @@
+pattern `$A == $A`: expression, BIN_EXPR
+2:8-2:14 main BIN_EXPR `x == x`
+  $A = `x`
+4:8-4:20 main BIN_EXPR `a.b == a . b`
+  $A = `a.b`
+6:8-6:20 main BIN_EXPR `v[i] == v[i]`
+  $A = `v[i]`
+7:8-7:22 main BIN_EXPR `1 + 1 == 1 + 1`
+  $A = `1 + 1`
+4 matches

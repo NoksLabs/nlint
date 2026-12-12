@@ -65,12 +65,15 @@ fn run_dev(args: &[String]) -> u8 {
         Some("check") => dev::check(rest),
         Some("types") => crate::types::dev::run(rest),
         Some("parse") => crate::syntax::dev::run(rest),
+        Some("pattern") => crate::pattern::dev::run(rest),
         Some(other) => {
             eprintln!("nlint: unknown dev command `{other}`");
             2
         }
         None => {
-            eprintln!("usage: nlint dev <json|glob|config|directives|check|types|parse> ...");
+            eprintln!(
+                "usage: nlint dev <json|glob|config|directives|check|types|parse|pattern> ..."
+            );
             2
         }
     }

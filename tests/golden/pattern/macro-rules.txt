@@ -1,0 +1,5 @@
+// Lowercase `$e` stays literal, so macro_rules patterns can be matched.
+macro_rules! $M { ($e:expr) => { $$$BODY }; }
+---
+macro_rules! twice { ($e:expr) => { $e + $e }; }
+macro_rules! other { ($x:ident) => { $x }; }

@@ -1,0 +1,12 @@
+// $V bound by the pattern must be the same in `inside`.
+{
+  "pattern": "$V.unwrap()",
+  "inside": { "pattern": "if $V.is_some() { $$$ }", "stopBy": "end" }
+}
+---
+fn main() {
+    if a.is_some() {
+        a.unwrap();
+        b.unwrap();
+    }
+}

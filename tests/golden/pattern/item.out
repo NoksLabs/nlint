@@ -1,0 +1,8 @@
+pattern `fn $F($$$P) -> Result<$T, $E> { $$$B }`: statement, FN
+1:1-1:40 main FN `fn ok() -> Result<u8, String> { Ok(1) }`
+  $F = `ok`
+  $P = ``
+  $T = `u8`
+  $E = `String`
+  $B = `Ok(1)`
+1 match

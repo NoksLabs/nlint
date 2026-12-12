@@ -166,19 +166,30 @@ pub fn lint(
     registry: &Registry,
     settings: &Settings,
 ) -> Vec<Reported> {
-    let tree = syntax_api::parse(source, edition);
-    let index = syntax_api::index(&tree);
+    let parse = syntax_api::parse_full(source, edition);
+    let tree = &parse.tree;
+    let index = syntax_api::index(tree);
     let mut raw = Vec::new();
     for rule in &registry.rules {
-        let rules::Check::Node(check) = rule.check else {
-            continue;
+        let check = match rule.check {
+            rules::Check::Node(check) => check,
+            rules::Check::Pattern(i) => {
+                let severity = settings.severity(registry, &rule.meta.name);
+                if severity != Severity::Off {
+                    let found =
+                        crate::pattern::lint(&registry.patterns[i as usize], &parse, &index);
+                    raw.extend(found.into_iter().map(|d| (d, severity)));
+                }
+                continue;
+            }
+            _ => continue,
         };
         let severity = settings.severity(registry, &rule.meta.name);
         if severity == Severity::Off || !rule.meta.kinds.iter().any(|&k| index.is_present(k)) {
             continue;
         }
         let ctx = rules::Ctx {
-            tree: &tree,
+            tree,
             rule: &rule.meta.name,
         };
         let mut out = Vec::new();
@@ -193,7 +204,7 @@ pub fn lint(
             (d, severity)
         }));
     }
-    let comments = comment_spans(&tree);
+    let comments = comment_spans(tree);
     finish(source, &comments, raw, registry, settings)
 }
 

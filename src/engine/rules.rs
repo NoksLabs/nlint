@@ -4,8 +4,11 @@
 //! (`internal/rule/rule.go`): the rule returns diagnostics and the engine applies directives and
 //! severity afterwards.
 
+use std::sync::Arc;
+
 use super::syntax_api::{Kind, NodeId, Tree, kinds};
 use super::{Diagnostic, Fix, FixKind, Needs, RuleMeta, Severity, Span};
+use crate::pattern::PatternRule;
 
 /// Called once per node of one of the rule's `kinds`.
 pub type NodeCheck = fn(&Ctx<'_>, NodeId, &mut Vec<Diagnostic>);
@@ -17,6 +20,8 @@ pub enum Check {
     Builtin,
     /// A deprecated rule kept only so that its name is known; it never runs.
     Deprecated,
+    /// A pattern rule from `nlint.json`: index into [`Registry::patterns`].
+    Pattern(u32),
 }
 
 #[derive(Clone, Debug)]
@@ -32,6 +37,8 @@ pub const DEPRECATED_RULE: &str = "deprecated-rule";
 #[derive(Clone, Debug, Default)]
 pub struct Registry {
     pub rules: Vec<Rule>,
+    /// Pattern rules, referenced by [`Check::Pattern`].
+    pub patterns: Vec<Arc<PatternRule>>,
 }
 
 impl Registry {
@@ -104,6 +111,20 @@ impl Registry {
             check: Check::Deprecated,
         });
         r
+    }
+
+    /// Adds pattern rules (from `Config::patterns`). Their default severity is the one in
+    /// the config; `rules` and `overrides` can still change it by id.
+    pub fn add_patterns(&mut self, patterns: &[Arc<PatternRule>]) {
+        for p in patterns {
+            let mut m = meta(&p.id, "pattern", p.severity, FixKind::None, &[], &p.message);
+            m.docs = format!("Pattern rule: {}", p.message);
+            self.rules.push(Rule {
+                meta: m,
+                check: Check::Pattern(self.patterns.len() as u32),
+            });
+            self.patterns.push(Arc::clone(p));
+        }
     }
 
     pub fn get(&self, name: &str) -> Option<&Rule> {

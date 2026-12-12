@@ -1,0 +1,1 @@
+{ "patterns": [{ "id": "local/x", "pattern": "$X", "fix": "y" }] }

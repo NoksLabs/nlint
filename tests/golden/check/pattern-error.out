@@ -1,0 +1,5 @@
+$ nlint check
+stderr: nlint: nlint.json: 6:37: `patterns[1].pattern`: not a Rust expression, statement, item or type: expected expression
+stderr:     "x".len() + foo(, $A)
+stderr:                     ^
+exit: 2

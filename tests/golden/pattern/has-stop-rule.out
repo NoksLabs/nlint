@@ -1,0 +1,8 @@
+kind FN
+has (stopBy rule):
+  pattern `$X.unwrap()`: expression, METHOD_CALL_EXPR
+  stop at:
+    kind CLOSURE_EXPR
+1:1-1:28 main FN `fn direct() { a.unwrap(); }`
+  $X = `a`
+1 match

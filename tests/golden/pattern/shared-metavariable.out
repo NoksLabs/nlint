@@ -1,0 +1,6 @@
+pattern `$V.unwrap()`: expression, METHOD_CALL_EXPR
+inside (stopBy end):
+  pattern `if $V.is_some() { $$$ }`: expression, IF_EXPR
+3:9-3:19 main METHOD_CALL_EXPR `a.unwrap()`
+  $V = `a`
+1 match

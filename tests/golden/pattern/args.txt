@@ -1,0 +1,10 @@
+foo($$$ARGS)
+---
+fn main() {
+    foo();
+    foo(1);
+    foo(a, b.c(), 3);
+    bar(1);
+    x.foo(1);
+    println!("{}", foo(2, 3));
+}

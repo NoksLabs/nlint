@@ -107,7 +107,8 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
             return 2;
         }
     };
-    let registry = Registry::builtin();
+    let mut registry = Registry::builtin();
+    registry.add_patterns(&config.patterns);
     let mut io_error = false;
 
     let mut files = Vec::new();

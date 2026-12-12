@@ -1,0 +1,6 @@
+vec![$$$ITEMS]
+---
+fn main() {
+    let v = vec![1, 2];
+    assert_eq!(w, vec![a.unwrap()]);
+}
