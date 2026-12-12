@@ -3,9 +3,12 @@
 //! Trees come from the real parser (rust-analyzer's grammar and kind names). The engine sees the
 //! main tree only; the macro overlay is not used by the built-in rules yet.
 
-use crate::syntax::{Edition, SyntaxKind};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
-pub use crate::syntax::{Kind, NO_PARENT, NodeId, NodeIndex, Tree};
+use crate::syntax::SyntaxKind;
+
+pub use crate::syntax::{Edition, Kind, NO_PARENT, NodeId, NodeIndex, Tree};
 
 /// Kind constants the engine needs, with rust-analyzer's names and values.
 pub mod kinds {
@@ -31,10 +34,26 @@ pub mod kinds {
     pub const COUNT: u16 = SyntaxKind::COUNT as u16;
 }
 
-/// Parses `source` into a tree. `lint` has no file path, so the edition is the latest (2024);
-/// see the M1 wiring report for per-crate editions.
-pub fn parse(source: &str) -> Tree {
-    crate::syntax::parse(source, Edition::LATEST).tree
+/// Parses `source` into a tree. Keywords depend on `edition` (see [`Editions`]).
+pub fn parse(source: &str, edition: Edition) -> Tree {
+    crate::syntax::parse(source, edition).tree
+}
+
+/// Per-crate editions: the `edition` of the nearest `Cargo.toml` above a file, or the latest
+/// edition when there is none. Lookups are cached per directory.
+#[derive(Debug, Default)]
+pub struct Editions {
+    by_dir: HashMap<PathBuf, Edition>,
+}
+
+impl Editions {
+    pub fn for_file(&mut self, file: &Path) -> Edition {
+        let dir = file.parent().unwrap_or(Path::new("")).to_path_buf();
+        *self
+            .by_dir
+            .entry(dir)
+            .or_insert_with(|| crate::syntax::edition_for_file(file).unwrap_or(Edition::LATEST))
+    }
 }
 
 /// Builds the kind index of `tree` (counting sort).
