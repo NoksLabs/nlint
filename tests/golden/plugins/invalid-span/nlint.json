@@ -1,0 +1,1 @@
+{ "plugins": ["./spans.ts"], "rules": { "spans/inside-char": "warn", "spans/past-end": "warn", "spans/ok": "warn" } }

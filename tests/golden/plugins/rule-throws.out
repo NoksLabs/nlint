@@ -1,0 +1,11 @@
+rules:
+  throws/boom group=plugin fixable=- types=false default=warn
+  throws/bad-id group=plugin fixable=- types=false default=warn
+  throws/fine group=plugin fixable=- types=false default=warn
+report:
+src/lib.rs:1:10: error[plugin-error]: rule `throws/boom` threw: Error: boom on purpose (throws.ts:9:19)
+src/lib.rs:1:10: warning[throws/fine]: still runs
+src/lib.rs:1:17: warning[throws/fine]: still runs
+src/lib.rs:1:24: error[plugin-error]: rule `throws/bad-id` threw: Error: unknown messageId `b` (throws.ts:17:43)
+4 problems (2 errors, 2 warnings)
+host process: exited

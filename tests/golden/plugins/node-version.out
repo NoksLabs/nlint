@@ -1,0 +1,9 @@
+v24.24.0: ok
+v24.22.1: plugins need Node.js 24.24.0 or later, but node is 24.22.1; install a newer Node or pass --node <path> or set NLINT_NODE
+v24.24.1: ok
+v25.0.0: ok
+v26.15.0: ok
+v23.99.99: plugins need Node.js 24.24.0 or later, but node is 23.99.99; install a newer Node or pass --node <path> or set NLINT_NODE
+v24.24.0-pre: plugins need Node.js 24.24.0 or later, but node is 24.24.0-pre; install a newer Node or pass --node <path> or set NLINT_NODE
+v20.11.0: plugins need Node.js 24.24.0 or later, but node is 20.11.0; install a newer Node or pass --node <path> or set NLINT_NODE
+not-a-version: cannot read the Node.js version of node (got `not-a-version`); plugins need Node.js 24.24.0 or later

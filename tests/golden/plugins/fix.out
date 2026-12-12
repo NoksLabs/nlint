@@ -1,0 +1,15 @@
+rules:
+  text/expect group=plugin fixable=fix types=false default=warn
+  text/dangerous group=plugin fixable=dangerous types=false default=warn
+report:
+src/main.rs:4:5: warning[text/dangerous]: rename `b`
+  suggestion: rename `b`
+1 problem (0 errors, 1 warning)
+fixed 2 problems
+=== src/main.rs after fix
+fn main() {
+    let größe = Some("ü");
+    let a = größe.unwrap_or("naïve");
+    let b = größe.unwrap_or("b");
+}
+host process: exited

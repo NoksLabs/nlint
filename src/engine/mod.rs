@@ -8,6 +8,7 @@
 pub mod directives;
 pub mod fixer;
 pub mod output;
+pub mod plugins;
 pub mod rules;
 pub mod syntax_api;
 
@@ -161,8 +162,20 @@ pub type Reported = directives::Reported;
 
 /// Lints `source`: rules, then directives and built-in reports. Sorted by position.
 pub fn lint(source: &str, registry: &Registry, settings: &Settings) -> Vec<Reported> {
-    let tree = syntax_api::parse(source);
-    let index = syntax_api::index(&tree);
+    lint_tree(&syntax_api::parse(source), registry, settings, |_, _| {
+        Vec::new()
+    })
+}
+
+/// [`lint`] over a parsed tree, adding the diagnostics of `extra` (plugin rules) before
+/// directives are applied.
+pub fn lint_tree(
+    tree: &syntax_api::Tree,
+    registry: &Registry,
+    settings: &Settings,
+    extra: impl FnOnce(&syntax_api::Tree, &syntax_api::NodeIndex) -> Vec<Reported>,
+) -> Vec<Reported> {
+    let (source, index) = (tree.source.as_str(), syntax_api::index(tree));
     let mut raw = Vec::new();
     for rule in &registry.rules {
         let rules::Check::Node(check) = rule.check else {
@@ -173,7 +186,7 @@ pub fn lint(source: &str, registry: &Registry, settings: &Settings) -> Vec<Repor
             continue;
         }
         let ctx = rules::Ctx {
-            tree: &tree,
+            tree,
             rule: &rule.meta.name,
         };
         let mut out = Vec::new();
@@ -188,7 +201,8 @@ pub fn lint(source: &str, registry: &Registry, settings: &Settings) -> Vec<Repor
             (d, severity)
         }));
     }
-    let comments = comment_spans(&tree);
+    raw.extend(extra(tree, &index));
+    let comments = comment_spans(tree);
     finish(source, &comments, raw, registry, settings)
 }
 

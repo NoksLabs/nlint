@@ -1,0 +1,4 @@
+SourceFile
+  MethodCallExpr "a.b()"
+  MethodCallExpr "a.c()"
+  MacroCall "m!()"

@@ -17,6 +17,8 @@ pub enum Check {
     Builtin,
     /// A deprecated rule kept only so that its name is known; it never runs.
     Deprecated,
+    /// A TypeScript rule run by the plugin host ([`super::plugins`]).
+    Plugin,
 }
 
 #[derive(Clone, Debug)]

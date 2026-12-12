@@ -1,0 +1,8 @@
+{
+  "plugins": ["./plugins/local.ts"],
+  "rules": {
+    "local/no-expect": "error",
+    "local/too-many-calls": ["warn", { "max": 1 }],
+    "local/clone-type": "warn"
+  }
+}

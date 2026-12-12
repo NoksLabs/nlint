@@ -42,6 +42,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> u8 {
         }
         "check" => check::main(&args[1..], false),
         "fix" => check::main(&args[1..], true),
+        "init" => crate::host::init_main(&args[1..]),
         "dev" => run_dev(&args[1..]),
         cmd if SUBCOMMANDS.contains(&cmd) => {
             eprintln!("nlint: `{cmd}` is not implemented yet");
@@ -64,6 +65,7 @@ fn run_dev(args: &[String]) -> u8 {
         Some("directives") => dev::directives(rest),
         Some("check") => dev::check(rest),
         Some("types") => crate::types::dev::run(rest),
+        Some("plugins") => crate::host::dev::run(rest),
         // `dev parse` (M1) goes here.
         Some(other) => {
             eprintln!("nlint: unknown dev command `{other}`");

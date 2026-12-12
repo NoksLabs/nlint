@@ -1,0 +1,1 @@
+{ "plugins": ["./lazy.ts"], "rules": { "lazy/kinds": "warn" } }
