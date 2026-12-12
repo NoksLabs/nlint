@@ -78,8 +78,7 @@ fn upgrade(version: &str) -> Result<(), String> {
         .ok_or("the running binary has no parent directory")?
         .to_path_buf();
 
-    let tmp: PathBuf = std::env::temp_dir().join(format!("nlint-upgrade-{}", std::process::id()));
-    fs::create_dir_all(&tmp).map_err(|e| format!("cannot create {}: {e}", tmp.display()))?;
+    let tmp = private_temp_dir()?;
     let result = download_and_swap(&source, &tag, &asset, &tmp, &exe, &dir);
     let _ = fs::remove_dir_all(&tmp);
     result
@@ -155,6 +154,50 @@ fn download_and_swap(
     Ok(())
 }
 
+/// Creates a fresh directory for the downloads that only this user can enter. The name has a
+/// random suffix and `create_dir` fails when the path exists, so a directory or link planted by
+/// another user in a shared temp directory is never reused.
+fn private_temp_dir() -> Result<PathBuf, String> {
+    use std::hash::{BuildHasher, Hasher};
+    let parent = std::env::temp_dir();
+    let mut last = None;
+    for attempt in 0u32..16 {
+        // `RandomState` is seeded from the OS; the time and pid only make repeats less likely.
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u32(std::process::id());
+        h.write_u32(attempt);
+        if let Ok(t) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+            h.write_u128(t.as_nanos());
+        }
+        let dir = parent.join(format!("nlint-upgrade-{:016x}", h.finish()));
+        match private_dir_builder().create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(format!("cannot create {}: {e}", dir.display())),
+        }
+    }
+    Err(format!(
+        "cannot create a private directory in {}: {}",
+        parent.display(),
+        last.map_or_else(String::new, |e| e.to_string())
+    ))
+}
+
+/// A `DirBuilder` that creates directories only their owner can enter (mode 0700 on Unix).
+#[cfg(unix)]
+fn private_dir_builder() -> fs::DirBuilder {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut builder = fs::DirBuilder::new();
+    builder.mode(0o700);
+    builder
+}
+
+/// On Windows the user's temp directory is already private to the user.
+#[cfg(not(unix))]
+fn private_dir_builder() -> fs::DirBuilder {
+    fs::DirBuilder::new()
+}
+
 fn with_hint(source: &Source, e: String) -> String {
     match source {
         Source::Public => format!(
@@ -227,18 +270,37 @@ fn gh_logged_in() -> bool {
 // ---------------------------------------------------------------------------------------------
 // Pure parts (covered by `nlint dev upgrade`)
 
-/// Normalises a version argument to a tag (`v0.2.0`) or `latest`.
+/// Normalises a version argument to a tag (`v0.2.0`) or `latest`. Anything other than `latest`
+/// must match `^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$`, the same check as `install.sh` and
+/// `install.ps1`, so nothing but a version reaches the URL path.
 fn normalize_version(v: &str) -> Result<String, String> {
     let v = v.trim();
-    match v.as_bytes().first() {
-        None => Ok("latest".into()),
-        _ if v == "latest" => Ok("latest".into()),
-        Some(b'v') if v.as_bytes().get(1).is_some_and(u8::is_ascii_digit) => Ok(v.into()),
-        Some(c) if c.is_ascii_digit() => Ok(format!("v{v}")),
-        _ => Err(format!(
-            "invalid version `{v}` (expected latest, v0.2.0 or 0.2.0)"
-        )),
+    if v.is_empty() || v == "latest" {
+        return Ok("latest".into());
     }
+    let bare = v.strip_prefix('v').unwrap_or(v);
+    if !is_version(bare) {
+        return Err(format!(
+            "invalid version `{v}` (expected latest, v0.2.0 or 0.2.0)"
+        ));
+    }
+    Ok(format!("v{bare}"))
+}
+
+/// `MAJOR.MINOR.PATCH` with an optional `-PRERELEASE` of ASCII letters, digits and dots.
+fn is_version(s: &str) -> bool {
+    let (core, pre) = match s.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (s, None),
+    };
+    let numbers = core.split('.').collect::<Vec<_>>();
+    numbers.len() == 3
+        && numbers
+            .iter()
+            .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        && pre.is_none_or(|p| {
+            !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.')
+        })
 }
 
 /// The release target for an OS and CPU as named by `std::env::consts`.
@@ -302,13 +364,7 @@ fn choose_source(
                 allow_http: false,
             });
         }
-        let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
-            .iter()
-            .any(|p| {
-                url.strip_prefix(p)
-                    .is_some_and(|r| r.is_empty() || r.starts_with([':', '/']))
-            });
-        if loopback {
+        if is_loopback_http(&url) {
             return Ok(Source::Base {
                 url,
                 allow_http: true,
@@ -322,6 +378,25 @@ fn choose_source(
         return Ok(Source::Gh);
     }
     Ok(token.map_or(Source::Public, Source::Api))
+}
+
+/// `true` for an `http://` URL whose authority is exactly a loopback host (`127.0.0.1`,
+/// `localhost` or `[::1]`) with an optional numeric port. The authority runs to the first `/`, `?`
+/// or `#`, as curl parses it, so `http://127.0.0.1:80@example.org/` (user info) and
+/// `http://localhost.example.com` are refused. `install.sh` and `install.ps1` apply the same rule.
+fn is_loopback_http(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| {
+        authority.strip_prefix(host).is_some_and(|port| {
+            port.is_empty()
+                || port
+                    .strip_prefix(':')
+                    .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        })
+    })
 }
 
 /// The URL of an asset for the sources that fetch a plain URL.
@@ -502,6 +577,10 @@ fn http_get(req: &Request, dest: &Path) -> Result<(), String> {
     .map_err(|e| format!("{e} ({})", req.url))
 }
 
+/// Seconds curl may take to connect, and to finish one transfer (as in `install.sh`).
+const CONNECT_TIMEOUT: &str = "30";
+const MAX_TIME: &str = "600";
+
 /// Runs curl with the same flags as `install.sh`. The token goes through a config on stdin so it
 /// never appears in the process list. `Err` only when curl cannot be started.
 fn curl(req: &Request, dest: &Path) -> std::io::Result<Result<(), String>> {
@@ -510,22 +589,28 @@ fn curl(req: &Request, dest: &Path) -> std::io::Result<Result<(), String>> {
     } else {
         "=https"
     };
+    let config = match req.token.map(curl_config_header).transpose() {
+        Ok(config) => config,
+        Err(e) => return Ok(Err(e)),
+    };
     let mut cmd = Command::new("curl");
-    cmd.args(["--proto", proto, "--tlsv1.2", "-fsSL", "--retry", "3", "-o"])
+    cmd.args(["--proto", proto, "--tlsv1.2", "-fsSL", "--retry", "3"])
+        .args(["--connect-timeout", CONNECT_TIMEOUT, "--max-time", MAX_TIME])
+        .arg("-o")
         .arg(dest)
         .stdout(Stdio::null());
     if let Some(accept) = req.accept {
         cmd.arg("-H").arg(format!("Accept: {accept}"));
     }
-    if req.token.is_some() {
+    if config.is_some() {
         cmd.args(["--config", "-"]).stdin(Stdio::piped());
     } else {
         cmd.stdin(Stdio::null());
     }
     cmd.arg(req.url);
     let mut child = cmd.spawn()?;
-    if let (Some(token), Some(mut stdin)) = (req.token, child.stdin.take()) {
-        let _ = writeln!(stdin, "header = \"Authorization: Bearer {token}\"");
+    if let (Some(config), Some(mut stdin)) = (config, child.stdin.take()) {
+        let _ = stdin.write_all(config.as_bytes());
     }
     let status = child.wait()?;
     Ok(if status.success() {
@@ -533,6 +618,17 @@ fn curl(req: &Request, dest: &Path) -> std::io::Result<Result<(), String>> {
     } else {
         Err(format!("curl failed with {status}"))
     })
+}
+
+/// The curl config line that sends `token` as a bearer token. Inside a quoted config value curl
+/// reads `\\` and `\"` as escapes, so those are escaped; a token with a control character
+/// (a line break would start a new option) is refused.
+fn curl_config_header(token: &str) -> Result<String, String> {
+    if token.chars().any(char::is_control) {
+        return Err("the GitHub token contains a control character".into());
+    }
+    let escaped = token.replace('\\', "\\\\").replace('"', "\\\"");
+    Ok(format!("header = \"Authorization: Bearer {escaped}\"\n"))
 }
 
 /// The PowerShell fallback for Windows without `curl.exe`. Values go through the environment so
@@ -543,7 +639,7 @@ fn powershell(req: &Request, dest: &Path) -> Result<(), String> {
         $h = @{}; \
         if ($env:NLINT_DL_ACCEPT) { $h['Accept'] = $env:NLINT_DL_ACCEPT }; \
         if ($env:NLINT_DL_TOKEN) { $h['Authorization'] = 'Bearer ' + $env:NLINT_DL_TOKEN }; \
-        Invoke-WebRequest -UseBasicParsing -Uri $env:NLINT_DL_URL -OutFile $env:NLINT_DL_OUT -Headers $h";
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 600 -Uri $env:NLINT_DL_URL -OutFile $env:NLINT_DL_OUT -Headers $h";
     if !req.allow_http && !req.url.starts_with("https://") {
         return Err("refusing a non-https URL".into());
     }
@@ -665,6 +761,7 @@ fn hex(bytes: &[u8]) -> String {
 /// url SOURCE TAG ASSET           the URL fetched; SOURCE is `public` or `base=URL`
 /// release-api TAG                the API URL of a release
 /// gh TAG ASSET                   the arguments to `gh`
+/// curl-config TOKEN              the curl config line for TOKEN (`\n` and `\\` escapes)
 /// sums ASSET ... end             the hash listed for ASSET in the SHA256SUMS lines up to `end`
 /// api-asset ASSET ... end        the asset URL in the release JSON lines up to `end`
 /// ```
@@ -764,6 +861,7 @@ fn render_case(src: &str) -> String {
                 _ => Err("usage: url SOURCE TAG ASSET".into()),
             },
             "release-api" => Ok(release_api_url(rest.trim())),
+            "curl-config" => curl_config_header(&unescape(rest)).map(|l| l.trim_end().to_string()),
             "gh" => match words.as_slice() {
                 [tag, asset] => Ok(format!(
                     "gh {}",

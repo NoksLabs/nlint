@@ -38,24 +38,30 @@ function Install-Nlint {
         Write-Host 'nlint-install: Windows on Arm runs the x86_64 build under emulation'
     }
 
-    # The tag (v0.2.0) or 'latest'.
+    # The tag (v0.2.0) or 'latest'. The pattern is the one install.sh and `nlint upgrade` use, so
+    # nothing but a version reaches the URL path (\z: `$` would also match before a final newline).
     $tag = $Version
     if ([string]::IsNullOrWhiteSpace($tag) -or $tag -eq 'latest') { $tag = 'latest' }
-    elseif ($tag -match '^v[0-9]') { }
-    elseif ($tag -match '^[0-9]') { $tag = "v$tag" }
+    elseif ($tag -cmatch '^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?\z') { $tag = 'v' + $tag.TrimStart('v') }
     else { throw "nlint-install: invalid version: $tag (expected latest, v0.2.0 or 0.2.0)" }
+
+    # Seconds a download may take; curl.exe also gets 30 s to connect.
+    $timeout = 600
 
     $token = if ($env:GH_TOKEN) { $env:GH_TOKEN } else { $env:GITHUB_TOKEN }
     $base = $env:NLINT_DOWNLOAD_BASE
     if ($base) {
         $base = $base.TrimEnd('/')
-        if (-not ($base -match '^https://' -or $base -match '^http://(127\.0\.0\.1|localhost|\[::1\])([:/]|$)')) {
+        # Plain http only when the whole authority (up to `/`, `?` or `#`) is a loopback host with an
+        # optional port, so `http://127.0.0.1:80@example.org/` is refused.
+        if (-not ($base -cmatch '^https://' -or $base -cmatch '^http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?([/?#]|\z)')) {
             throw "nlint-install: NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): $base"
         }
         $source = 'base'
     } elseif ((Get-Command gh -ErrorAction SilentlyContinue) -and (& { gh auth status *> $null; $LASTEXITCODE -eq 0 })) {
         $source = 'gh'
     } elseif ($token) {
+        if ($token -match '[\x00-\x1f\x7f]') { throw 'nlint-install: GH_TOKEN contains a control character' }
         $source = 'api'
     } else {
         $source = 'public'
@@ -75,7 +81,7 @@ function Install-Nlint {
         $get = {
             param([string]$Name, [string]$Dest)
             switch ($source) {
-                'base' { Invoke-WebRequest -UseBasicParsing -Uri "$base/$Name" -OutFile $Dest }
+                'base' { Invoke-WebRequest -UseBasicParsing -TimeoutSec $timeout -Uri "$base/$Name" -OutFile $Dest }
                 'gh' {
                     $ghArgs = @('release', 'download')
                     if ($tag -ne 'latest') { $ghArgs += $tag }
@@ -87,7 +93,7 @@ function Install-Nlint {
                     if (-not $state.release) {
                         $rel = if ($tag -eq 'latest') { "https://api.github.com/repos/$repo/releases/latest" }
                                else { "https://api.github.com/repos/$repo/releases/tags/$tag" }
-                        $state.release = Invoke-RestMethod -Uri $rel -Headers @{
+                        $state.release = Invoke-RestMethod -TimeoutSec $timeout -Uri $rel -Headers @{
                             Authorization = "Bearer $token"; Accept = 'application/vnd.github+json'
                         }
                     }
@@ -95,12 +101,14 @@ function Install-Nlint {
                     if (-not $url) { throw "release $tag has no asset named $Name" }
                     # The asset URL redirects to a storage host that rejects the token, so prefer curl.exe
                     # (Windows 10 1803+), which drops the Authorization header on that redirect.
+                    # The token goes through a curl config on stdin, with `\` and `"` escaped.
                     if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-                        "header = `"Authorization: Bearer $token`"" |
-                            curl.exe --proto '=https' --tlsv1.2 -fsSL --config - -H 'Accept: application/octet-stream' -o $Dest $url
+                        $quoted = $token.Replace('\', '\\').Replace('"', '\"')
+                        "header = `"Authorization: Bearer $quoted`"" |
+                            curl.exe --proto '=https' --tlsv1.2 -fsSL --connect-timeout 30 --max-time $timeout --config - -H 'Accept: application/octet-stream' -o $Dest $url
                         if ($LASTEXITCODE -ne 0) { throw "curl.exe failed for $Name" }
                     } else {
-                        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $Dest -Headers @{
+                        Invoke-WebRequest -UseBasicParsing -TimeoutSec $timeout -Uri $url -OutFile $Dest -Headers @{
                             Authorization = "Bearer $token"; Accept = 'application/octet-stream'
                         }
                     }
@@ -108,7 +116,7 @@ function Install-Nlint {
                 'public' {
                     $url = if ($tag -eq 'latest') { "https://github.com/$repo/releases/latest/download/$Name" }
                            else { "https://github.com/$repo/releases/download/$tag/$Name" }
-                    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $Dest
+                    Invoke-WebRequest -UseBasicParsing -TimeoutSec $timeout -Uri $url -OutFile $Dest
                 }
             }
         }

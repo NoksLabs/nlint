@@ -1,0 +1,8 @@
+> curl-config ghp_plainToken123
+header = "Authorization: Bearer ghp_plainToken123"
+> curl-config a"b\\c
+header = "Authorization: Bearer a\"b\\c"
+> curl-config "quoted"
+header = "Authorization: Bearer \"quoted\""
+> curl-config line\nurl = "http://example.com"
+error: the GitHub token contains a control character

@@ -1,0 +1,5 @@
+# The token goes into a quoted curl config value: `\` and `"` are escaped, control characters refused.
+curl-config ghp_plainToken123
+curl-config a"b\\c
+curl-config "quoted"
+curl-config line\nurl = "http://example.com"

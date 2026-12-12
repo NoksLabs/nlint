@@ -3,7 +3,8 @@
 A **flow** is nlint's single shape for "a value passed through calls", however the source spells it: a
 **subject** followed by ordered **steps**. A rule that matches a flow catches every spelling at once; a rule that
 matches one tree shape catches only that spelling. The model is the piping flow of the Effect language service
-(`docs/agents/piping-flows.md`, `internal/typeparser/piping_flow.go` in Effect-TS/tsgo), cut down to what Rust
+(`docs/agents/piping-flows.md` and `internal/typeparser/piping_flow.go` in the public
+[Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) repository, not in this one), cut down to what Rust
 syntax alone can tell.
 
 API: `src/flow/mod.rs`. Try a snippet with `nlint dev flow <file>`; goldens are in `tests/golden/flow/`.
@@ -74,7 +75,7 @@ Record new ones here.
 
 - **No types.** `map` is matched by name: `opt.map(f)` on an `Option`, an `Iterator` or a user type is the same
   step. A typed check (is this `Iterator::map`?) needs the type backend and is out of scope until plugins and
-  types meet flows (M5/M6). A step records no input or output type.
+  types meet flows. A step records no input or output type.
 - **Module paths look like type paths.** `crate::util::f(x, y)` is a `path` step with subject `x`, just like
   `Vec::push(v, y)`; `drop(x)` is a `call` step and `std::mem::drop(x)` a `path` step.
 - **The first argument is always the input** of a path or free call. Data-last functions and functions whose
