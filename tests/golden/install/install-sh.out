@@ -54,8 +54,24 @@ nlint-install: error: download failed
 exit: 1
 $ ls b
   (no such directory)
+$ a binary that does not run is refused and the old one is kept
+nlint-install: installing nlint-<target> (latest) from base
+nlint-install: checksum ok (<sha256>)
+nlint-install: error: the downloaded nlint-<target> does not run on this machine; nothing was installed
+exit: 1
+$ kept --version
+nlint <version>
+exit: 0
+$ ls a
+  nlint
 $ plain http off loopback is refused
 nlint-install: error: NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): http://example.com/nlint
+exit: 1
+$ http with user info is refused
+nlint-install: error: NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): http://127.0.0.1:<port>@example.com/good
+exit: 1
+$ a version with a path is refused
+nlint-install: error: invalid version: v0/../x (expected latest, v0.2.0 or 0.2.0)
 exit: 1
 $ bad version
 nlint-install: error: invalid version: next (expected latest, v0.2.0 or 0.2.0)
@@ -72,6 +88,11 @@ $ upgrade refuses a corrupted binary
 nlint upgrade: downloading nlint-<target> (v1.2.3) from http://127.0.0.1:<port>/bad
 nlint upgrade: error: checksum mismatch for nlint-<target>: expected <sha256>, got <sha256>; nothing was changed
 exit: 1
+$ upgrade refuses a binary that does not run
+nlint upgrade: downloading nlint-<target> (latest) from http://127.0.0.1:<port>/broken
+nlint upgrade: checksum ok (<sha256>)
+nlint upgrade: error: the downloaded nlint-<target> does not run on this machine
+exit: 1
 $ upgrade replaces a different binary
 nlint upgrade: downloading nlint-<target> (v1.2.3) from http://127.0.0.1:<port>/good
 nlint upgrade: checksum ok (<sha256>)
@@ -82,6 +103,7 @@ nlint <version>
 exit: 0
 $ ls u
   nlint
+$ ls tmp
 $ upgrade without the entry
 nlint upgrade: downloading nlint-<target> (latest) from http://127.0.0.1:<port>/nosum
 nlint upgrade: error: SHA256SUMS has no entry for nlint-<target>

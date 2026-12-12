@@ -4,9 +4,9 @@
 //! catches every spelling. `x.iter().map(f).collect()`, `Iterator::map(x.iter(), f).collect()` and
 //! `collect(map(iter(x), f))` all become subject `x` with steps `iter`, `map [f]`, `collect`.
 //! This follows the piping-flow model of the Effect language service
-//! (`internal/typeparser/piping_flow.go`, `docs/agents/piping-flows.md`): a subject, ordered
-//! steps, `matches_prefix` / `matches_exactly` / `find_sequences`, and a written list of what
-//! never becomes a step. See `README.md` in this directory for that list and the known gaps.
+//! (`internal/typeparser/piping_flow.go` and `docs/agents/piping-flows.md` in the public
+//! Effect-TS/tsgo repository, not this one): a subject, ordered steps, `matches_prefix` /
+//! `matches_exactly` / `find_sequences`, and a written list of what never becomes a step. See `README.md` in this directory for that list and the known gaps.
 //!
 //! Flows are built from the main tree only (not the macro overlay) and need no types.
 

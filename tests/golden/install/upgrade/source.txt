@@ -17,3 +17,13 @@ release-api latest
 release-api v0.2.0
 gh latest nlint-aarch64-apple-darwin
 gh v0.2.0 SHA256SUMS
+# Loopback http: the whole authority must be a loopback host with an optional numeric port.
+source base=http://127.0.0.1:80@example.org/
+source base=http://localhost@example.org
+source base=http://127.0.0.1:abc/
+source base=http://127.0.0.1:/
+source base=http://127.0.0.10/
+source base=http://[::1]x/
+source base=http://localhost?x=1
+source base=http://127.0.0.1#frag
+source base=HTTP://127.0.0.1

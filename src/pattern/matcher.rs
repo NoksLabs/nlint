@@ -115,6 +115,15 @@ impl<'a> Doc<'a> {
         }
     }
 
+    /// Byte range from the node's first significant token (see
+    /// [`crate::syntax::Tree::significant_range`]): where a match is reported.
+    pub fn significant_range(&self, n: NodeRef) -> Range<usize> {
+        match n.origin {
+            Origin::Main => self.parse.tree.significant_range(n.id),
+            Origin::Overlay => self.parse.overlay.significant_range(&self.parse.tree, n.id),
+        }
+    }
+
     pub fn text(&self, n: NodeRef) -> &'a str {
         let parse: &'a Parse = self.parse;
         match n.origin {
@@ -158,9 +167,16 @@ impl<'a> Doc<'a> {
     }
 
     /// Children for structural matching: nodes and non-trivia tokens in order. Doc comments
-    /// are trivia for matching.
+    /// are trivia for matching, and so are commas outside token trees: list elements stay
+    /// separate nodes, so `foo($A)` also matches rustfmt's `foo(\n    a,\n)` and
+    /// `foo($A, $$$R)` matches `foo(1)`.
     pub fn children(&self, n: NodeRef) -> Vec<El> {
         let mut out = Vec::new();
+        let keep_commas = self.kind(n) == SyntaxKind::TOKEN_TREE;
+        let skip_tok = |t: u32| {
+            let k = self.parse.tree.token_kind(t);
+            k.is_trivia() || (k == SyntaxKind::COMMA && !keep_commas)
+        };
         match n.origin {
             Origin::Main => {
                 let tree = &self.parse.tree;
@@ -175,7 +191,7 @@ impl<'a> Doc<'a> {
                             }
                         }
                         crate::syntax::Element::Token(t) => {
-                            if !self.is_trivia_tok(t) {
+                            if !skip_tok(t) {
                                 out.push(El::Tok(t));
                             }
                         }
@@ -189,7 +205,7 @@ impl<'a> Doc<'a> {
                 let end_node = o.node_subtree_end[n.id.0 as usize];
                 let mut child = n.id.0 + 1;
                 let push_tok = |t: u32, out: &mut Vec<El>| {
-                    if !self.is_trivia_tok(t) {
+                    if !skip_tok(t) {
                         out.push(El::Tok(t));
                     }
                 };

@@ -6,13 +6,13 @@ rule unused-directive = error
 override 0: files ["tests/**", "**/benches/*.rs"], 1 rules
 override 1: files ["tests/ui/**"], 2 rules
 ignore: ["generated/", "*.pb.rs", "/vendor"]
-src/main.rs: unused-directive=error unknown-rule=warn deprecated-rule=warn nlint/unwrap-used=error nlint/dbg-macro=error nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off
-tests/it.rs: unused-directive=error unknown-rule=warn deprecated-rule=warn nlint/unwrap-used=off nlint/dbg-macro=error nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off
-tests/ui/case.rs: unused-directive=error unknown-rule=warn deprecated-rule=warn nlint/unwrap-used=warn nlint/dbg-macro=error nlint/todo-macro=off nlint/flow-demo-map-unwrap=off
-crates/a/benches/b.rs: unused-directive=error unknown-rule=warn deprecated-rule=warn nlint/unwrap-used=off nlint/dbg-macro=error nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off
-crates/a/benches/deep/b.rs: unused-directive=error unknown-rule=warn deprecated-rule=warn nlint/unwrap-used=error nlint/dbg-macro=error nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off
+src/main.rs: unused-directive=error unknown-rule=warn deprecated-rule=warn parse-error=warn nlint/unwrap-used=error nlint/dbg-macro=error nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off
+tests/it.rs: unused-directive=error unknown-rule=warn deprecated-rule=warn parse-error=warn nlint/unwrap-used=off nlint/dbg-macro=error nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off
+tests/ui/case.rs: unused-directive=error unknown-rule=warn deprecated-rule=warn parse-error=warn nlint/unwrap-used=warn nlint/dbg-macro=error nlint/todo-macro=off nlint/flow-demo-map-unwrap=off
+crates/a/benches/b.rs: unused-directive=error unknown-rule=warn deprecated-rule=warn parse-error=warn nlint/unwrap-used=off nlint/dbg-macro=error nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off
+crates/a/benches/deep/b.rs: unused-directive=error unknown-rule=warn deprecated-rule=warn parse-error=warn nlint/unwrap-used=error nlint/dbg-macro=error nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off
 generated/out.rs: ignored
 src/generated/out.rs: ignored
 src/api.pb.rs: ignored
 vendor/x/lib.rs: ignored
-crates/vendor/lib.rs: unused-directive=error unknown-rule=warn deprecated-rule=warn nlint/unwrap-used=error nlint/dbg-macro=error nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off
+crates/vendor/lib.rs: unused-directive=error unknown-rule=warn deprecated-rule=warn parse-error=warn nlint/unwrap-used=error nlint/dbg-macro=error nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off

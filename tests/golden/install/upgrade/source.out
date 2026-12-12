@@ -34,3 +34,21 @@ https://api.github.com/repos/NoksLabs/nlint/releases/tags/v0.2.0
 gh release download --repo NoksLabs/nlint --pattern nlint-aarch64-apple-darwin --output OUT --clobber
 > gh v0.2.0 SHA256SUMS
 gh release download v0.2.0 --repo NoksLabs/nlint --pattern SHA256SUMS --output OUT --clobber
+> source base=http://127.0.0.1:80@example.org/
+error: NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): http://127.0.0.1:80@example.org
+> source base=http://localhost@example.org
+error: NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): http://localhost@example.org
+> source base=http://127.0.0.1:abc/
+error: NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): http://127.0.0.1:abc
+> source base=http://127.0.0.1:/
+error: NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): http://127.0.0.1:
+> source base=http://127.0.0.10/
+error: NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): http://127.0.0.10
+> source base=http://[::1]x/
+error: NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): http://[::1]x
+> source base=http://localhost?x=1
+base http://localhost?x=1 (http allowed: true)
+> source base=http://127.0.0.1#frag
+base http://127.0.0.1#frag (http allowed: true)
+> source base=HTTP://127.0.0.1
+error: NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): HTTP://127.0.0.1

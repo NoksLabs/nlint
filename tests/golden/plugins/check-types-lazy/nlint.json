@@ -1,5 +1,5 @@
 {
-  "plugins": ["./plugins/m6.ts"],
+  "plugins": ["./plugins/unwrap.ts"],
   "types": "rust-analyzer",
-  "rules": { "m6/any-unwrap": "warn" }
+  "rules": { "unwrap/any-unwrap": "warn" }
 }

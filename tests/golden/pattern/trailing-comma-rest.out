@@ -1,0 +1,8 @@
+pattern `foo($A, $$$REST)`: expression, CALL_EXPR
+2:5-2:11 main CALL_EXPR `foo(1)`
+  $A = `1`
+  $REST = ``
+3:5-3:18 main CALL_EXPR `foo(1, 2, 3,)`
+  $A = `1`
+  $REST = `2, 3`
+2 matches

@@ -237,22 +237,23 @@ impl Drop for RustAnalyzer {
 /// Returns the binary to run and its `--version` output.
 fn discover(root: &Path, flag: Option<&Path>) -> Result<(PathBuf, String), String> {
     if let Some(path) = flag {
-        return probe(path).map_err(|e| format!("--rust-analyzer {}: {e}", path.display()));
+        return probe(path, root).map_err(|e| format!("--rust-analyzer {}: {e}", path.display()));
     }
     if let Some(value) = std::env::var_os("NLINT_RUST_ANALYZER").filter(|v| !v.is_empty()) {
         let path = PathBuf::from(value);
-        return probe(&path).map_err(|e| format!("NLINT_RUST_ANALYZER={}: {e}", path.display()));
+        return probe(&path, root)
+            .map_err(|e| format!("NLINT_RUST_ANALYZER={}: {e}", path.display()));
     }
     let mut tried = Vec::new();
     match rustup_which(root) {
-        Ok(path) => match probe(&path) {
+        Ok(path) => match probe(&path, root) {
             Ok(found) => return Ok(found),
             Err(e) => tried.push(format!("rustup ({}): {e}", path.display())),
         },
         Err(e) => tried.push(format!("rustup: {e}")),
     }
     match find_in_path() {
-        Some(path) => match probe(&path) {
+        Some(path) => match probe(&path, root) {
             Ok(found) => return Ok(found),
             Err(e) => tried.push(format!("PATH ({}): {e}", path.display())),
         },
@@ -290,10 +291,14 @@ fn find_in_path() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Runs `<path> --version` and returns the path with the first line of output.
-fn probe(path: &Path) -> Result<(PathBuf, String), String> {
+/// Runs `<path> --version` in `root`, the directory the server will run in, and returns the path
+/// with the first line of output. The directory matters for the rustup proxy: it picks the
+/// toolchain from `root`, so a toolchain without rust-analyzer fails here with rustup's message
+/// instead of the server exiting right after it starts.
+fn probe(path: &Path, root: &Path) -> Result<(PathBuf, String), String> {
     let out = Command::new(path)
         .arg("--version")
+        .current_dir(root)
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("cannot run: {e}"))?;

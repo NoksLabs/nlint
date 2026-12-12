@@ -1,7 +1,7 @@
 $ nlint check --rust-analyzer missing-ra --require-types
-src/lib.rs:3:11: warning[m6/any-unwrap]: `unwrap()` call
-src/lib.rs:8:7: warning[m6/any-unwrap]: `unwrap()` call
-src/lib.rs:12:29: warning[m6/any-unwrap]: `unwrap()` call
+src/lib.rs:3:11: warning[unwrap/any-unwrap]: `unwrap()` call
+src/lib.rs:8:7: warning[unwrap/any-unwrap]: `unwrap()` call
+src/lib.rs:12:29: warning[unwrap/any-unwrap]: `unwrap()` call
 3 problems (0 errors, 3 warnings)
 stderr: nlint: note: 1 type-aware rule skipped: --rust-analyzer <dir>/missing-ra: cannot run: <os error>
 stderr: nlint: error: --require-types: type-aware rules could not run

@@ -56,18 +56,22 @@ pub(crate) mod entry {
     pub(crate) mod prefix {
         use super::*;
 
+        #[allow(dead_code)] // upstream entry point, unused by nlint
         pub(crate) fn vis(p: &mut Parser<'_>) {
             opt_visibility(p, false);
         }
 
+        #[allow(dead_code)] // upstream entry point, unused by nlint
         pub(crate) fn block(p: &mut Parser<'_>) {
             expressions::block_expr(p);
         }
 
+        #[allow(dead_code)] // upstream entry point, unused by nlint
         pub(crate) fn stmt(p: &mut Parser<'_>) {
             expressions::stmt(p, expressions::Semicolon::Forbidden);
         }
 
+        #[allow(dead_code)] // upstream entry point, unused by nlint
         pub(crate) fn pat(p: &mut Parser<'_>) {
             patterns::pattern_single(p);
         }
@@ -82,6 +86,7 @@ pub(crate) mod entry {
         pub(crate) fn expr(p: &mut Parser<'_>) {
             expressions::expr(p);
         }
+        #[allow(dead_code)] // upstream entry point, unused by nlint
         pub(crate) fn path(p: &mut Parser<'_>) {
             paths::type_path(p);
         }
@@ -90,6 +95,7 @@ pub(crate) mod entry {
             items::item_or_macro(p, true, true);
         }
         // Parse a meta item , which excluded [], e.g : #[ MetaItem ]
+        #[allow(dead_code)] // upstream entry point, unused by nlint
         pub(crate) fn meta_item(p: &mut Parser<'_>) {
             attributes::meta(p);
         }
@@ -115,6 +121,7 @@ pub(crate) mod entry {
             m.complete(p, SOURCE_FILE);
         }
 
+        #[allow(dead_code)] // upstream entry point, unused by nlint
         pub(crate) fn macro_stmts(p: &mut Parser<'_>) {
             let m = p.start();
 
@@ -125,12 +132,14 @@ pub(crate) mod entry {
             m.complete(p, MACRO_STMTS);
         }
 
+        #[allow(dead_code)] // upstream entry point, unused by nlint
         pub(crate) fn macro_items(p: &mut Parser<'_>) {
             let m = p.start();
             items::mod_contents(p, false);
             m.complete(p, MACRO_ITEMS);
         }
 
+        #[allow(dead_code)] // upstream entry point, unused by nlint
         pub(crate) fn pattern(p: &mut Parser<'_>) {
             let m = p.start();
             patterns::pattern(p);
@@ -144,6 +153,7 @@ pub(crate) mod entry {
             m.complete(p, ERROR);
         }
 
+        #[allow(dead_code)] // upstream entry point, unused by nlint
         pub(crate) fn type_(p: &mut Parser<'_>) {
             let m = p.start();
             types::type_(p);
@@ -157,6 +167,7 @@ pub(crate) mod entry {
             m.complete(p, ERROR);
         }
 
+        #[allow(dead_code)] // upstream entry point, unused by nlint
         pub(crate) fn expr(p: &mut Parser<'_>) {
             let m = p.start();
             expressions::expr(p);
@@ -170,6 +181,7 @@ pub(crate) mod entry {
             m.complete(p, ERROR);
         }
 
+        #[allow(dead_code)] // upstream entry point, unused by nlint
         pub(crate) fn meta_item(p: &mut Parser<'_>) {
             let m = p.start();
             attributes::meta(p);

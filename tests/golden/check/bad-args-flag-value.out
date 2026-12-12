@@ -1,0 +1,3 @@
+$ nlint check --fix=banana
+usage error: `--fix` takes no value
+exit: 2

@@ -1,0 +1,5 @@
+{
+  "rules": { "nlint/unwrap-used": "error" },
+  // Relative to this file's directory, not to the directory nlint runs in.
+  "ignore": ["src/sub/"]
+}

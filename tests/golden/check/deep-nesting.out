@@ -1,0 +1,6 @@
+$ nlint check
+src/deep.rs:3:760: warning[parse-error]: syntax error: nesting too deep: the rest of the file is not parsed
+src/fine.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `2`
+2 problems (0 errors, 2 warnings)
+exit: 0

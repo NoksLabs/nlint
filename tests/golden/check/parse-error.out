@@ -1,0 +1,4 @@
+$ nlint check
+src/broken.rs:3:11: warning[parse-error]: syntax error: expected value parameter (3 more in this file)
+1 problem (0 errors, 1 warning)
+exit: 0

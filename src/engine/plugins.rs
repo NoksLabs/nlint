@@ -346,7 +346,7 @@ fn lint_inner(
 ) -> Vec<Reported> {
     super::lint_tree(parse, registry, settings, |tree, _| match plugins {
         Some(p) => run_plugins(p, file, tree, registry, settings, types, with_types),
-        None => Vec::new(),
+        None => super::Extra::default(),
     })
 }
 
@@ -519,16 +519,24 @@ fn run_plugins(
     settings: &Settings,
     types: &mut Types,
     with_types: bool,
-) -> Vec<Reported> {
-    if plugins.crashed {
-        return Vec::new();
-    }
+) -> super::Extra {
     let rules: Vec<&Rule> = registry
         .rules
         .iter()
         .filter(|r| matches!(r.check, Check::Plugin))
         .filter(|r| settings.severity(registry, &r.meta.name) != Severity::Off)
         .collect();
+    let mut not_run: BTreeSet<String> = BTreeSet::new();
+    let all_rules = |not_run: &mut BTreeSet<String>| {
+        not_run.extend(rules.iter().map(|r| r.meta.name.clone()));
+    };
+    if plugins.crashed {
+        all_rules(&mut not_run);
+        return super::Extra {
+            diagnostics: Vec::new(),
+            not_run,
+        };
+    }
     let type_aware: Vec<&str> = rules
         .iter()
         .filter(|r| r.meta.needs.types)
@@ -540,19 +548,29 @@ fn run_plugins(
             .skipped
             .extend(type_aware.iter().map(|n| n.to_string()));
     }
+    if !types_ok {
+        not_run.extend(type_aware.iter().map(|n| n.to_string()));
+    }
     let enabled: Vec<&str> = rules
         .iter()
         .filter(|r| types_ok || !r.meta.needs.types)
         .map(|r| r.meta.name.as_str())
         .collect();
     if enabled.is_empty() {
-        return Vec::new();
+        return super::Extra {
+            diagnostics: Vec::new(),
+            not_run,
+        };
     }
     if tree.source.len() > plugins.max_file_bytes {
         if !plugins.too_large.iter().any(|p| p == target.path) {
             plugins.too_large.push(target.path.to_string());
         }
-        return Vec::new();
+        all_rules(&mut not_run);
+        return super::Extra {
+            diagnostics: Vec::new(),
+            not_run,
+        };
     }
     let error_severity = settings.severity(registry, PLUGIN_ERROR);
     let source = tree.source.as_str();
@@ -623,20 +641,24 @@ fn run_plugins(
     let zero = Span { start: 0, end: 0 };
     let result = match result {
         Ok(r) => r,
-        Err(e) if plugins.host.dead().is_some() => {
-            plugins.crashed = true;
-            plugins.failures.push(format!(
-                "the plugin host stopped while linting {}: {e}; plugin rules were skipped for \
-                 the rest of the run",
-                target.path
-            ));
-            return Vec::new();
-        }
         Err(e) => {
-            plugins
-                .failures
-                .push(format!("the plugin host failed on {}: {e}", target.path));
-            return Vec::new();
+            // A host failure is not a lint finding: the caller reports it on stderr (exit 2).
+            let failure = if plugins.host.dead().is_some() {
+                plugins.crashed = true;
+                format!(
+                    "the plugin host stopped while linting {}: {e}; plugin rules were skipped \
+                     for the rest of the run",
+                    target.path
+                )
+            } else {
+                format!("the plugin host failed on {}: {e}", target.path)
+            };
+            plugins.failures.push(failure);
+            all_rules(&mut not_run);
+            return super::Extra {
+                diagnostics: Vec::new(),
+                not_run,
+            };
         }
     };
     plugins.send_tree = result
@@ -676,8 +698,15 @@ fn run_plugins(
             .unwrap_or_default();
         let span = wire_span(e.get("span"), source).unwrap_or(zero);
         out.push(error(span, format!("rule `{rule}` threw: {message}{at}")));
+        // A rule that threw did not finish: what its directives suppress is unknown.
+        if enabled.contains(&rule) {
+            not_run.insert(rule.to_string());
+        }
     }
-    out
+    super::Extra {
+        diagnostics: out,
+        not_run,
+    }
 }
 
 /// The recording pass: runs the type-aware rules with `recordTypes`, so that `ctx.types.*`

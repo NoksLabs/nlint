@@ -1,5 +1,5 @@
 plugins: []
 rule local/lib-only = error
 ignore: []
-src/lib.rs: unused-directive=warn unknown-rule=warn deprecated-rule=warn nlint/unwrap-used=off nlint/dbg-macro=warn nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off local/lib-only=error local/everywhere=error
-tests/it.rs: unused-directive=warn unknown-rule=warn deprecated-rule=warn nlint/unwrap-used=off nlint/dbg-macro=warn nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off local/lib-only=off local/everywhere=error
+src/lib.rs: unused-directive=warn unknown-rule=warn deprecated-rule=warn parse-error=warn nlint/unwrap-used=off nlint/dbg-macro=warn nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off local/lib-only=error local/everywhere=error
+tests/it.rs: unused-directive=warn unknown-rule=warn deprecated-rule=warn parse-error=warn nlint/unwrap-used=off nlint/dbg-macro=warn nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off local/lib-only=off local/everywhere=error

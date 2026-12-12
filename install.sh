@@ -65,25 +65,53 @@ detect_target() {
     esac
 }
 
-# Normalises a version argument to a tag (`v0.2.0`) or `latest`.
+# Normalises a version argument to a tag (`v0.2.0`) or `latest`. Anything else must match
+# ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ (as in install.ps1 and `nlint upgrade`), so nothing
+# but a version reaches the URL path.
 normalize_version() {
     case "$1" in
-        "" | latest) printf 'latest\n' ;;
-        v[0-9]*) printf '%s\n' "$1" ;;
-        [0-9]*) printf 'v%s\n' "$1" ;;
-        *) die "invalid version: $1 (expected latest, v0.2.0 or 0.2.0)" ;;
+        "" | latest)
+            printf 'latest\n'
+            return
+            ;;
+        *"
+"*) die "invalid version: $1 (expected latest, v0.2.0 or 0.2.0)" ;;
     esac
+    printf '%s\n' "$1" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' ||
+        die "invalid version: $1 (expected latest, v0.2.0 or 0.2.0)"
+    printf 'v%s\n' "${1#v}"
 }
 
-# curl with the security flags. Plain http is allowed only for a loopback NLINT_DOWNLOAD_BASE.
+# Succeeds when $1 is an http URL whose authority (up to the first `/`, `?` or `#`, as curl reads
+# it) is exactly a loopback host with an optional numeric port. `http://127.0.0.1:80@example.org`
+# and `http://localhost.example.com` fail.
+is_loopback_http() {
+    lb_rest=${1#http://}
+    [ "$lb_rest" != "$1" ] || return 1
+    lb_auth=${lb_rest%%[/?#]*}
+    for lb_host in 127.0.0.1 localhost '[::1]'; do
+        [ "$lb_auth" = "$lb_host" ] && return 0
+        lb_port=${lb_auth#"$lb_host":}
+        if [ "$lb_port" != "$lb_auth" ]; then
+            case "$lb_port" in
+                "" | *[!0-9]*) ;;
+                *) return 0 ;;
+            esac
+        fi
+    done
+    return 1
+}
+
+# curl with the security flags and timeouts (30 s to connect, 10 minutes per transfer). Plain http
+# is allowed only for a loopback NLINT_DOWNLOAD_BASE.
 fetch() {
-    curl --proto "$PROTO" --tlsv1.2 -fsSL --retry 3 "$@"
+    curl --proto "$PROTO" --tlsv1.2 -fsSL --retry 3 --connect-timeout 30 --max-time 600 "$@"
 }
 
 # The same, with the GitHub token passed through a curl config on stdin so it never appears in
-# the process list.
+# the process list. `\` and `"` are escaped for the quoted config value.
 fetch_with_token() {
-    printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | fetch --config - "$@"
+    printf 'header = "Authorization: Bearer %s"\n' "$TOKEN_ESCAPED" | fetch --config - "$@"
 }
 
 # Prints the GitHub API URL of release asset $2 from the release JSON in file $1. Each asset object
@@ -182,13 +210,22 @@ main() {
         BASE=${BASE%/}
         case "$BASE" in
             https://*) ;;
-            http://127.0.0.1[:/]* | http://localhost[:/]* | http://\[::1\][:/]*) PROTO='=http,https' ;;
-            *) die "NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): $BASE" ;;
+            *)
+                is_loopback_http "$BASE" ||
+                    die "NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): $BASE"
+                PROTO='=http,https'
+                ;;
         esac
         SOURCE=base
     elif command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
         SOURCE=gh
     elif [ -n "$TOKEN" ]; then
+        # A line break in the token would start a new curl option.
+        case "$TOKEN" in
+            *"$(printf '\r')"* | *"
+"*) die "GH_TOKEN contains a line break" ;;
+        esac
+        TOKEN_ESCAPED=$(printf '%s' "$TOKEN" | sed 's/[\\"]/\\&/g')
         SOURCE=api
     else
         SOURCE=public
@@ -225,12 +262,15 @@ main() {
     staged="$install_dir/.nlint.$$.tmp"
     cp "$TMP/$asset" "$staged" || die "cannot write to $install_dir"
     chmod 755 "$staged"
+    # Check that the new binary runs before it replaces anything.
+    if ! installed=$("$staged" --version 2>/dev/null) || [ -z "$installed" ]; then
+        rm -f "$staged"
+        die "the downloaded $asset does not run on this machine; nothing was installed"
+    fi
     if ! mv -f "$staged" "$install_dir/nlint"; then
         rm -f "$staged"
         die "cannot install into $install_dir"
     fi
-
-    installed=$("$install_dir/nlint" --version) || die "the installed binary does not run: $install_dir/nlint"
     say "installed $installed to $install_dir/nlint"
 
     case ":${PATH:-}:" in

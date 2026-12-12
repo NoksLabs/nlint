@@ -19,11 +19,21 @@ nlint check    # lint every .rs file under the current directory
 nlint fix      # apply safe fixes
 ```
 
+`nlint check` uses `--config FILE`, else the nearest `nlint.json` in the current directory or a parent directory
+(the search stops at the directory that holds `.git`), else the defaults. Globs in `ignore` and
+`overrides[].files` are relative to the config's directory, so running from a subdirectory gives the same result.
+A glob without `/` matches at any depth; a leading `/` or `./` anchors it to the config directory.
+
+A file that does not parse gets one `parse-error` warning at its first syntax error; rules still run on the
+recovered tree. Set `"parse-error": "error"` in `rules` to fail the run on it, or `"off"` to hide it. Each file is
+parsed with the edition of its crate's `Cargo.toml`; an edition newer than nlint knows is parsed as the newest one
+it knows. Nesting deeper than the parser's limit is a parse error, and the rest of that file is not linted.
+
 ## Install
 
 Release builds are single static binaries for macOS (Apple silicon and Intel), Linux (x86_64 and aarch64, musl)
 and Windows (x86_64). The installers check each download against the release's `SHA256SUMS` and refuse to
-install on a mismatch.
+install on a mismatch. They also run the new binary once before it replaces an installed one.
 
 macOS and Linux:
 
@@ -38,12 +48,13 @@ irm https://github.com/NoksLabs/nlint/releases/latest/download/install.ps1 | iex
 ```
 
 To pick a version, pass it to the script (`| sh -s -- v0.2.0`, or `.\install.ps1 -Version v0.2.0`) or set
-`NLINT_VERSION`. Other settings:
+`NLINT_VERSION`. A version is `latest` or `MAJOR.MINOR.PATCH` with an optional `v` and `-PRERELEASE`. Other
+settings:
 
 | Variable | Meaning |
 |---|---|
 | `NLINT_INSTALL_DIR` | Install directory. Default: `$XDG_BIN_HOME`, else `~/.local/bin`; on Windows `%LOCALAPPDATA%\nlint\bin`. |
-| `NLINT_DOWNLOAD_BASE` | Base URL of a directory that holds the release files (a mirror). Must be `https`, or `http` on loopback. |
+| `NLINT_DOWNLOAD_BASE` | Base URL of a directory that holds the release files (a mirror). Must be `https`, or `http` when the host is exactly `127.0.0.1`, `localhost` or `[::1]` (with an optional port). |
 | `GH_TOKEN` | GitHub token for a private repository, used when `gh` is not installed or not logged in. |
 | `NLINT_NO_MODIFY_PATH` | Windows only: set to `1` to leave the user `PATH` alone. |
 
@@ -65,8 +76,18 @@ nlint upgrade                    # latest release
 nlint upgrade --version v0.2.0   # a specific version
 ```
 
-`nlint upgrade` downloads the same way, checks the hash and swaps the binary. On Windows the running
-`nlint.exe` is renamed to `nlint.exe.old` first, and that file is removed by the next upgrade.
+`nlint upgrade` downloads the same way, into a new private temporary directory, checks the hash and swaps the
+binary. On Windows the running `nlint.exe` is renamed to `nlint.exe.old` first, and that file is removed by the
+next upgrade.
+
+`SHA256SUMS` comes from the same place as the binaries, so it catches a broken download, not a replaced release.
+Releases published while the repository is public also carry a
+[build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations)
+for each binary and for `install.sh` and `install.ps1`. Check one with the [GitHub CLI](https://cli.github.com):
+
+```sh
+gh attestation verify nlint-x86_64-unknown-linux-musl --repo NoksLabs/nlint
+```
 
 ## License
 

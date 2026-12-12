@@ -21,7 +21,7 @@
 //!
 //! A `Tree` is the [`crate::syntax::Tree`] columns as base64 of little-endian arrays:
 //! `{kind (u16), parent, firstTok, lastTok, subtreeEnd, tokStart (u32), sourceLen}`.
-//! `matches` and `flows` are reserved for patterns (M3) and flows (M7) and are sent empty.
+//! `matches` and `flows` are reserved for pattern matches and flows and are sent empty.
 //!
 //! The host exits when its stdin closes, so it never outlives nlint, and [`Host`]'s `Drop`
 //! closes stdin and kills the child if it does not exit promptly.

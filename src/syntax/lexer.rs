@@ -62,17 +62,30 @@ fn lex_mode(text: &str, edition: Edition, pattern: bool) -> Lexed {
         edition,
     };
 
-    match script_source(text) {
+    // A UTF-8 byte order mark is skipped by rustc; here it is a whitespace token, so the
+    // tree stays lossless and the BOM is trivia.
+    let bom = if text.starts_with('\u{feff}') {
+        conv.push(WHITESPACE, '\u{feff}'.len_utf8(), Vec::new());
+        '\u{feff}'.len_utf8()
+    } else {
+        0
+    };
+    let body = &text[bom..];
+    match script_source(body) {
         Ok(script) => {
             if let Some(shebang_end) = script.shebang_end {
                 conv.push(SHEBANG, shebang_end, Vec::new());
             }
             if script.has_frontmatter {
-                conv.push(FRONTMATTER, script.content_start - conv.offset, Vec::new());
+                conv.push(
+                    FRONTMATTER,
+                    bom + script.content_start - conv.offset,
+                    Vec::new(),
+                );
             }
         }
         Err(()) => {
-            if let Some(len) = strip_shebang_rustc(text) {
+            if let Some(len) = strip_shebang_rustc(body) {
                 conv.push(SHEBANG, len, Vec::new());
             }
         }
