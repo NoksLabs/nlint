@@ -1,0 +1,10 @@
+rules:
+  spans/inside-char group=plugin fixable=- types=false default=off
+  spans/past-end group=plugin fixable=- types=false default=off
+  spans/ok group=plugin fixable=- types=false default=off
+report:
+src/a.rs:1:1: error[plugin-error]: rule `spans/inside-char` reported a span outside the file or inside a character
+src/a.rs:1:1: error[plugin-error]: rule `spans/past-end` reported a span outside the file or inside a character
+src/a.rs:1:1: warning[spans/ok]: text é
+3 problems (2 errors, 1 warning)
+host process: exited

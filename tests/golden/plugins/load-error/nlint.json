@@ -1,0 +1,4 @@
+{
+  "plugins": ["./bad.ts", "./missing.ts", "./no-default.ts", "./good.ts"],
+  "rules": { "bad/x": "error", "good/ok": "warn", "nlint/no-such-rule": "warn" }
+}

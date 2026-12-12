@@ -1,0 +1,12 @@
+> sums nlint-x86_64-unknown-linux-musl
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+> sums nlint-aarch64-apple-darwin
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+> sums nlint-x86_64-unknown-linux-musl-old
+error: SHA256SUMS has no entry for nlint-x86_64-unknown-linux-musl-old
+> sums nlint-x86_64-apple-darwin
+error: SHA256SUMS has a malformed hash for nlint-x86_64-apple-darwin
+> sums nlint-x86_64-apple-darwin
+error: SHA256SUMS has a malformed hash for nlint-x86_64-apple-darwin
+> sums nlint-x86_64-apple-darwin
+error: SHA256SUMS has no entry for nlint-x86_64-apple-darwin

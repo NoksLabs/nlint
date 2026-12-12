@@ -1,0 +1,1 @@
+{ "plugins": ["./throws.ts"], "rules": { "throws/boom": "warn", "throws/fine": "warn", "throws/bad-id": "warn" } }

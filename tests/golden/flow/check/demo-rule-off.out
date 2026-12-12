@@ -1,0 +1,5 @@
+$ nlint check
+src/main.rs:11:5: warning[unused-directive]: unused `nlint-disable-next-line` comment: it suppressed nothing
+  fix: remove the comment
+1 problem (0 errors, 1 warning), 1 fixable with --fix
+exit: 0

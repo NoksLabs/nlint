@@ -1,0 +1,4 @@
+{
+  "plugins": ["./calls.ts"],
+  "rules": { "calls/named": "warn" }
+}

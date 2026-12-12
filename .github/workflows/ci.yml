@@ -25,6 +25,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install the pinned toolchain (rust-toolchain.toml)
         run: rustup toolchain install
+      - name: Install Node (minimum for plugins, src/host/mod.rs MIN_NODE)
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.24.0
       - name: Format
         run: cargo fmt --check
       - name: Clippy
@@ -49,6 +53,8 @@ jobs:
           cargo run --locked --quiet -- dev check --golden tests/golden/check
       - name: Golden tests (syntax)
         run: cargo run --locked --quiet -- dev parse --golden tests/golden/syntax
+      - name: Golden tests (pattern)
+        run: cargo run --locked --quiet -- dev pattern --golden tests/golden/pattern
       - name: rust-analyzer test_data pin
         id: ra-pin
         run: echo "commit=$(bash scripts/fetch-ra-testdata.sh --print-commit)" >> "$GITHUB_OUTPUT"
@@ -63,3 +69,26 @@ jobs:
         run: |
           cargo run --locked --quiet -- dev parse --golden target/ra-test-data/parser
           cargo run --locked --quiet -- dev parse --golden target/ra-test-data/lexer
+      - name: Golden tests (upgrade)
+        run: cargo run --locked --quiet -- dev upgrade --golden tests/golden/install/upgrade
+      - name: Golden tests (install.sh and upgrade end to end)
+        if: runner.os != 'Windows'
+        run: |
+          cargo build --locked
+          sh tests/golden/install/install-sh.sh target/debug/nlint
+      - name: Golden tests (flow)
+        run: |
+          cargo run --locked --quiet -- dev flow --golden tests/golden/flow
+          cargo run --locked --quiet -- dev check --golden tests/golden/flow/check
+      - name: Golden tests (plugins)
+        run: cargo run --locked --quiet -- dev plugins --golden tests/golden/plugins
+      - name: Plugins refuse an old Node
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p target/old-node
+          printf '#!/bin/sh\necho v24.22.1\n' > target/old-node/node
+          chmod +x target/old-node/node
+          NLINT_NODE=target/old-node/node cargo run --locked --quiet -- dev plugins \
+            --golden tests/golden/plugins > target/old-node.out || true
+          grep -q 'plugins need Node.js 24.24.0 or later, but target/old-node/node is 24.22.1' \
+            target/old-node.out

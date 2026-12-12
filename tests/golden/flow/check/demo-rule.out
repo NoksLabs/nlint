@@ -1,0 +1,7 @@
+$ nlint check
+src/main.rs:4:17: warning[nlint/flow-demo-map-unwrap]: `map` followed by `unwrap` (flow demo rule)
+src/main.rs:5:13: warning[nlint/flow-demo-map-unwrap]: `map` followed by `unwrap` (flow demo rule)
+src/main.rs:6:13: warning[nlint/flow-demo-map-unwrap]: `map` followed by `unwrap` (flow demo rule)
+src/main.rs:10:38: warning[nlint/flow-demo-map-unwrap]: `map` followed by `unwrap` (flow demo rule)
+4 problems (0 errors, 4 warnings)
+exit: 0

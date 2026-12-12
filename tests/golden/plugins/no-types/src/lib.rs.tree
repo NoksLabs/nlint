@@ -1,0 +1,2 @@
+SourceFile
+  MethodCallExpr "x.len()"

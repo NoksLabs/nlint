@@ -1,0 +1,20 @@
+# SHA256SUMS lookups: text and binary (`*name`) mode, uppercase hex, missing and malformed entries.
+sums nlint-x86_64-unknown-linux-musl
+0000000000000000000000000000000000000000000000000000000000000001  nlint-aarch64-unknown-linux-musl
+BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD  nlint-x86_64-unknown-linux-musl
+end
+sums nlint-aarch64-apple-darwin
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *nlint-aarch64-apple-darwin
+end
+sums nlint-x86_64-unknown-linux-musl-old
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  nlint-x86_64-unknown-linux-musl
+end
+sums nlint-x86_64-apple-darwin
+ba7816bf  nlint-x86_64-apple-darwin
+end
+sums nlint-x86_64-apple-darwin
+zz7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  nlint-x86_64-apple-darwin
+end
+sums nlint-x86_64-apple-darwin
+
+end

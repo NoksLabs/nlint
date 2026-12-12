@@ -44,6 +44,15 @@ pub fn parse_full(source: &str, edition: Edition) -> Parse {
     crate::syntax::parse(source, edition)
 }
 
+/// A [`Parse`] for a tree built some other way: no syntax errors and an empty overlay.
+pub fn without_overlay(tree: Tree) -> Parse {
+    Parse {
+        tree,
+        errors: Vec::new(),
+        overlay: crate::syntax::Overlay::default(),
+    }
+}
+
 /// Per-crate editions: the `edition` of the nearest `Cargo.toml` above a file, or the latest
 /// edition when there is none. Lookups are cached per directory.
 #[derive(Debug, Default)]

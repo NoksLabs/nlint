@@ -1,0 +1,20 @@
+rules:
+  local/no-expect group=restriction fixable=fix types=false default=off
+  local/too-many-calls group=style fixable=- types=false default=off
+  local/clone-type group=suspicious fixable=- types=true default=off
+report:
+src/main.rs:1:1: warning[local/too-many-calls]: 2 method calls (entered 2) in src/main.rs; max is 1
+src/main.rs:3:13: warning[local/clone-type]: type Fake<`größe`>, Clone: holds
+src/main.rs:3:19: error[local/no-expect]: `expect("naïve")` on `größe`
+  fix: use `unwrap_or_default()`
+  suggestion: parent is SourceFile
+src/main.rs:5:19: error[local/no-expect]: `expect("b")` on `größe`
+  fix: use `unwrap_or_default()`
+  suggestion: parent is SourceFile
+4 problems (2 errors, 2 warnings), 2 fixable with --fix
+types:
+  src/main.rs: typeOf 54..61 -> Type("Fake<`größe`>")
+  src/main.rs: implements 54..61 ::core::clone::Clone -> Holds
+  src/main.rs: typeOf 159..166 -> Type("Fake<`größe`>")
+  src/main.rs: implements 159..166 ::core::clone::Clone -> Holds
+host process: exited

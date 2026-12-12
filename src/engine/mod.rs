@@ -7,7 +7,9 @@
 
 pub mod directives;
 pub mod fixer;
+pub mod flow_rules;
 pub mod output;
+pub mod plugins;
 pub mod rules;
 pub mod syntax_api;
 
@@ -167,8 +169,19 @@ pub fn lint(
     settings: &Settings,
 ) -> Vec<Reported> {
     let parse = syntax_api::parse_full(source, edition);
+    lint_tree(&parse, registry, settings, |_, _| Vec::new())
+}
+
+/// [`lint`] over a parsed file, adding the diagnostics of `extra` (plugin rules) before
+/// directives are applied. Pattern rules also match in `parse.overlay` (macro arguments).
+pub fn lint_tree(
+    parse: &syntax_api::Parse,
+    registry: &Registry,
+    settings: &Settings,
+    extra: impl FnOnce(&syntax_api::Tree, &syntax_api::NodeIndex) -> Vec<Reported>,
+) -> Vec<Reported> {
     let tree = &parse.tree;
-    let index = syntax_api::index(tree);
+    let (source, index) = (tree.source.as_str(), syntax_api::index(tree));
     let mut raw = Vec::new();
     for rule in &registry.rules {
         let check = match rule.check {
@@ -176,8 +189,7 @@ pub fn lint(
             rules::Check::Pattern(i) => {
                 let severity = settings.severity(registry, &rule.meta.name);
                 if severity != Severity::Off {
-                    let found =
-                        crate::pattern::lint(&registry.patterns[i as usize], &parse, &index);
+                    let found = crate::pattern::lint(&registry.patterns[i as usize], parse, &index);
                     raw.extend(found.into_iter().map(|d| (d, severity)));
                 }
                 continue;
@@ -204,6 +216,7 @@ pub fn lint(
             (d, severity)
         }));
     }
+    raw.extend(extra(tree, &index));
     let comments = comment_spans(tree);
     finish(source, &comments, raw, registry, settings)
 }

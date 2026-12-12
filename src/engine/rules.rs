@@ -22,6 +22,8 @@ pub enum Check {
     Deprecated,
     /// A pattern rule from `nlint.json`: index into [`Registry::patterns`].
     Pattern(u32),
+    /// A TypeScript rule run by the plugin host ([`super::plugins`]).
+    Plugin,
 }
 
 #[derive(Clone, Debug)]
@@ -110,6 +112,7 @@ impl Registry {
             meta: old,
             check: Check::Deprecated,
         });
+        r.rules.extend(super::flow_rules::rules());
         r
     }
 

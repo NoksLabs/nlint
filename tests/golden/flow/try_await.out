@@ -1,0 +1,20 @@
+flow 2:16 `fetch(path).await?.text().await?`
+  subject `path` 79..83
+  call `fetch` () 73..84
+  await `await` () 84..90
+  try `?` () 90..91
+  method `text` () 92..98
+  await `await` () 98..104
+  try `?` () 104..105
+flow 3:13 `body.trim().parse::<u32>()?`
+  subject `body` 119..123
+  method `trim` () 124..130
+  method `parse` () 131..145
+  try `?` () 145..146
+flow 4:20 `load(path)?`
+  subject `path` 172..176
+  call `load` () 167..177
+  try `?` () 177..178
+flow 9:13 `r?`
+  subject `r` 289..290
+  try `?` () 290..291

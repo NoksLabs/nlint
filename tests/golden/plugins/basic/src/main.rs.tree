@@ -1,0 +1,7 @@
+SourceFile
+  MethodCallExpr "größe.expect(\"naïve\")"
+    Path "größe"
+    NameRef "expect"
+  MethodCallExpr "größe.expect(\"b\")"
+    Path "größe"
+    NameRef "expect"

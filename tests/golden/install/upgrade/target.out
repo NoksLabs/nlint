@@ -1,0 +1,30 @@
+> target macos aarch64
+nlint-aarch64-apple-darwin
+> target macos x86_64
+nlint-x86_64-apple-darwin
+> target macos x86_64 rosetta
+nlint-aarch64-apple-darwin
+> target linux x86_64
+nlint-x86_64-unknown-linux-musl
+> target linux aarch64
+nlint-aarch64-unknown-linux-musl
+> target windows x86_64
+nlint-x86_64-pc-windows-msvc.exe
+> target windows aarch64
+nlint-x86_64-pc-windows-msvc.exe
+> target linux riscv64
+error: no release build for the riscv64 CPU architecture
+> target freebsd x86_64
+error: no release build for freebsd
+> version latest
+latest
+> version
+latest
+> version 0.2.0
+v0.2.0
+> version v0.2.0
+v0.2.0
+> version v
+error: invalid version `v` (expected latest, v0.2.0 or 0.2.0)
+> version next
+error: invalid version `next` (expected latest, v0.2.0 or 0.2.0)

@@ -1,0 +1,1 @@
+{ "plugins": ["./hang.ts"], "rules": { "hang/forever": "warn" } }

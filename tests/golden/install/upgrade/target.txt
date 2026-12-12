@@ -1,0 +1,16 @@
+# Release assets per platform, as named by std::env::consts::{OS, ARCH}.
+target macos aarch64
+target macos x86_64
+target macos x86_64 rosetta
+target linux x86_64
+target linux aarch64
+target windows x86_64
+target windows aarch64
+target linux riscv64
+target freebsd x86_64
+version latest
+version
+version 0.2.0
+version v0.2.0
+version v
+version next

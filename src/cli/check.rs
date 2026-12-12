@@ -12,12 +12,13 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::config::{self, Config};
 use crate::engine::output::{self, FileReport, Summary};
+use crate::engine::plugins;
 use crate::engine::syntax_api::Editions;
-use crate::engine::{self, Registry, Reported, Severity};
+use crate::engine::{Registry, Reported, Severity};
 
 pub const USAGE: &str = "\
-Usage: nlint check [PATHS...] [--fix] [--format text|json] [--config FILE]
-       nlint fix   [PATHS...] [--format text|json] [--config FILE]
+Usage: nlint check [PATHS...] [--fix] [--format text|json] [--config FILE] [--node PATH]
+       nlint fix   [PATHS...] [--format text|json] [--config FILE] [--node PATH]
 ";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +33,8 @@ pub struct Options {
     pub fix: bool,
     pub format: Format,
     pub config: Option<String>,
+    /// `--node`: the Node.js used for plugins.
+    pub node: Option<String>,
 }
 
 pub fn parse_args(args: &[String], fix: bool) -> Result<Options, String> {
@@ -40,6 +43,7 @@ pub fn parse_args(args: &[String], fix: bool) -> Result<Options, String> {
         fix,
         format: Format::Text,
         config: None,
+        node: None,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -63,6 +67,7 @@ pub fn parse_args(args: &[String], fix: bool) -> Result<Options, String> {
                 }
             }
             "--config" | "-c" => o.config = Some(value("--config")?),
+            "--node" => o.node = Some(value("--node")?),
             "--" => o.paths.extend(it.by_ref().cloned()),
             f if f.starts_with('-') && f != "-" => return Err(format!("unknown option `{a}`")),
             _ => o.paths.push(a.clone()),
@@ -107,8 +112,26 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
             return 2;
         }
     };
-    let mut registry = Registry::builtin();
-    registry.add_patterns(&config.patterns);
+    let host = crate::host::Options {
+        node: opts.node.as_ref().map(|n| cwd.join(n)),
+        ..crate::host::Options::default()
+    };
+    // A plugin that cannot be loaded is a setup error, like a bad config: nothing is linted.
+    // Pattern rules are registered before the plugins, so plugin rule names are checked
+    // against them too.
+    let mut builtin = Registry::builtin();
+    builtin.add_patterns(&config.patterns);
+    let loaded = match plugins::load(&config, &base, builtin, &host) {
+        Ok(l) => l,
+        Err(e) => {
+            for line in e.lines() {
+                err.push_str(&format!("nlint: {line}\n"));
+            }
+            return 2;
+        }
+    };
+    let (registry, mut plugin_host) = (loaded.registry, loaded.plugins);
+    let mut types = crate::types::NoTypes;
     let mut io_error = false;
 
     let mut files = Vec::new();
@@ -155,10 +178,16 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
                 continue;
             }
         };
-        let settings = config.settings_for(&relative(file, &base));
-        let edition = editions.for_file(file);
+        let rel = relative(file, &base);
+        let settings = config.settings_for(&rel);
+        let target = plugins::FileRef {
+            path: &rel,
+            file,
+            edition: editions.for_file(file),
+        };
+        let p = plugin_host.as_mut();
         if opts.fix {
-            let r = engine::lint_and_fix(&source, edition, &registry, &settings);
+            let r = plugins::lint_and_fix(p, target, &source, &registry, &settings, &mut types);
             if r.source != source {
                 if let Err(e) = fs::write(file, &r.source) {
                     err.push_str(&format!("nlint: cannot write {shown}: {e}\n"));
@@ -169,7 +198,7 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
             }
             results.push((shown, r.source, r.diagnostics));
         } else {
-            let diags = engine::lint(&source, edition, &registry, &settings);
+            let diags = plugins::lint(p, target, &source, &registry, &settings, &mut types);
             results.push((shown, source, diags));
         }
     }

@@ -1,0 +1,3 @@
+error: cannot find plugin `./missing.ts`
+error: cannot load plugin `./bad.ts`: SyntaxError: Expected ',', got '<eof>'
+error: cannot load plugin `./no-default.ts`: Error: the default export must be definePlugin({ name, rules })

@@ -1,0 +1,3 @@
+$ nlint check
+stderr: nlint: plugin rule `calls/all` has the same name as an existing rule
+exit: 2

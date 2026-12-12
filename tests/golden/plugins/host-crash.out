@@ -1,0 +1,6 @@
+rules:
+  crash/exit group=plugin fixable=- types=false default=off
+report:
+src/a.rs:1:1: error[plugin-error]: plugin host crashed: the plugin host exited (exit code 70): about to exit | nlint plugin host: plugin worker exited with code 3; plugin rules are skipped from here on
+1 problem (1 error, 0 warnings)
+host process: exited

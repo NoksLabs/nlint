@@ -1,0 +1,96 @@
+$ install latest into NLINT_INSTALL_DIR
+nlint-install: installing nlint-<target> (latest) from base
+nlint-install: checksum ok (<sha256>)
+nlint-install: installed nlint <version> to <tmp>/a/nlint
+nlint-install: <tmp>/a is not on your PATH. Add it in your shell profile, for example:
+nlint-install:   sh/bash/zsh:  export PATH="<tmp>/a:$PATH"
+nlint-install:   fish:         fish_add_path <tmp>/a
+exit: 0
+$ installed --version
+nlint <version>
+exit: 0
+$ check on a tiny project
+main.rs:2:1: error[unused-directive]: unused `nlint-disable` comment: it suppressed nothing
+  fix: remove the comment
+1 problem (1 error, 0 warnings), 1 fixable with --fix
+exit: 1
+$ reinstall v1.2.3 by argument with the dir already on PATH
+nlint-install: installing nlint-<target> (v1.2.3) from base
+nlint-install: checksum ok (<sha256>)
+nlint-install: installed nlint <version> to <tmp>/a/nlint
+exit: 0
+$ XDG_BIN_HOME
+nlint-install: installing nlint-<target> (latest) from base
+nlint-install: checksum ok (<sha256>)
+nlint-install: installed nlint <version> to <tmp>/xdg/nlint
+nlint-install: <tmp>/xdg is not on your PATH. Add it in your shell profile, for example:
+nlint-install:   sh/bash/zsh:  export PATH="<tmp>/xdg:$PATH"
+nlint-install:   fish:         fish_add_path <tmp>/xdg
+exit: 0
+$ default ~/.local/bin
+nlint-install: installing nlint-<target> (v0.9.0) from base
+nlint-install: checksum ok (<sha256>)
+nlint-install: installed nlint <version> to <tmp>/home/.local/bin/nlint
+nlint-install: <tmp>/home/.local/bin is not on your PATH. Add it in your shell profile, for example:
+nlint-install:   sh/bash/zsh:  export PATH="<tmp>/home/.local/bin:$PATH"
+nlint-install:   fish:         fish_add_path <tmp>/home/.local/bin
+exit: 0
+$ ls home/.local/bin
+  nlint
+$ corrupted binary is refused
+nlint-install: installing nlint-<target> (latest) from base
+nlint-install: error: checksum mismatch for nlint-<target>: expected <sha256>, got <sha256>; nothing was installed
+exit: 1
+$ ls b
+  (no such directory)
+$ SHA256SUMS without the entry is refused
+nlint-install: installing nlint-<target> (latest) from base
+nlint-install: error: SHA256SUMS has no entry for nlint-<target>
+exit: 1
+$ missing asset
+nlint-install: installing nlint-<target> (latest) from base
+curl: (22) <http error>
+nlint-install: error: download failed
+exit: 1
+$ ls b
+  (no such directory)
+$ plain http off loopback is refused
+nlint-install: error: NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): http://example.com/nlint
+exit: 1
+$ bad version
+nlint-install: error: invalid version: next (expected latest, v0.2.0 or 0.2.0)
+exit: 1
+$ unknown option
+nlint-install: error: unknown option: --force (see --help)
+exit: 1
+$ upgrade when already current
+nlint upgrade: downloading nlint-<target> (latest) from http://127.0.0.1:<port>/good
+nlint upgrade: checksum ok (<sha256>)
+already up to date: nlint <version>
+exit: 0
+$ upgrade refuses a corrupted binary
+nlint upgrade: downloading nlint-<target> (v1.2.3) from http://127.0.0.1:<port>/bad
+nlint upgrade: error: checksum mismatch for nlint-<target>: expected <sha256>, got <sha256>; nothing was changed
+exit: 1
+$ upgrade replaces a different binary
+nlint upgrade: downloading nlint-<target> (v1.2.3) from http://127.0.0.1:<port>/good
+nlint upgrade: checksum ok (<sha256>)
+upgraded nlint <version> to nlint <version> at <tmp>/u/nlint
+exit: 0
+$ upgraded --version
+nlint <version>
+exit: 0
+$ ls u
+  nlint
+$ upgrade without the entry
+nlint upgrade: downloading nlint-<target> (latest) from http://127.0.0.1:<port>/nosum
+nlint upgrade: error: SHA256SUMS has no entry for nlint-<target>
+exit: 1
+$ upgrade with a missing asset
+nlint upgrade: downloading nlint-<target> (latest) from http://127.0.0.1:<port>/empty
+curl: (22) <http error>
+nlint upgrade: error: curl failed with exit status: <n> (http://127.0.0.1:<port>/empty/nlint-<target>)
+exit: 1
+$ upgrade with a bad version
+nlint upgrade: error: invalid version `next` (expected latest, v0.2.0 or 0.2.0)
+exit: 1

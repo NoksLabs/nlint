@@ -1,0 +1,7 @@
+rules:
+  lazy/kinds group=plugin fixable=- types=false default=off
+report:
+src/a.rs:1:1: warning[lazy/kinds]: no visitor here
+src/b.rs:1:10: warning[lazy/kinds]: MethodCallExpr x.y()
+2 problems (0 errors, 2 warnings)
+host process: exited
