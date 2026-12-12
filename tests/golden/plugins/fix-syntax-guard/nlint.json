@@ -1,0 +1,5 @@
+// A fix pass whose result has more syntax errors is dropped and reported.
+{
+  "plugins": ["./plugins/bad.ts"],
+  "rules": { "bad/rename": "warn", "bad/break-fn": "warn" }
+}

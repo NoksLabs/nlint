@@ -1,0 +1,10 @@
+$ nlint check
+src/lib.rs:2:15: warning[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+src/lib.rs:3:22: warning[nlint/flow-demo-map-unwrap]: `map` followed by `unwrap` (flow demo rule)
+src/lib.rs:3:37: warning[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+src/lib.rs:4:18: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/lib.rs:5:5: warning[local/log]: logs `y.unwrap()`
+src/lib.rs:5:24: warning[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+6 problems (0 errors, 6 warnings)
+exit: 0

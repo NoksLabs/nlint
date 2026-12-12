@@ -1,0 +1,6 @@
+// Built-in node rules, flow rules and patterns inside std macros and `macros.exprArgs`.
+{
+  "macros": { "exprArgs": ["log::info"] },
+  "rules": { "nlint/unwrap-used": "warn", "nlint/flow-demo-map-unwrap": "warn" },
+  "patterns": [{ "id": "local/log", "pattern": "log::info!($FMT, $V)", "message": "logs `$V`" }]
+}

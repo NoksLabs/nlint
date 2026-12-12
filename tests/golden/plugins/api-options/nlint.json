@@ -1,0 +1,9 @@
+// Options from `overrides` reach ctx.options; a severity-only override keeps them.
+{
+  "plugins": ["./opt.ts"],
+  "rules": { "opt/show": ["warn", { "level": 1 }] },
+  "overrides": [
+    { "files": ["tests/**"], "rules": { "opt/show": ["error", { "level": 2 }] } },
+    { "files": ["benches/**"], "rules": { "opt/show": "error" } }
+  ]
+}

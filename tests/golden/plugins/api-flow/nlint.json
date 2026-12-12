@@ -1,0 +1,10 @@
+// The Flow visitor and ctx.flow over builder chains, also inside macro arguments.
+{
+  "plugins": ["./plugins/ui.ts"],
+  "rules": {
+    "ui/press-needs-key": "warn",
+    "ui/chain-of": "warn",
+    "ui/flow-without-meta": "warn",
+    "ui/flow-call-without-meta": "warn"
+  }
+}

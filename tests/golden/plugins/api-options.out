@@ -1,0 +1,6 @@
+$ nlint check
+benches/a.rs:1:1: error[opt/show]: options {"level":1}
+src/a.rs:1:1: warning[opt/show]: options {"level":1}
+tests/a.rs:1:1: error[opt/show]: options {"level":2}
+3 problems (2 errors, 1 warning)
+exit: 1

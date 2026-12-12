@@ -1,0 +1,2 @@
+// ctx.types.definition: a task handle returned by `spawn` and dropped as a statement.
+{ "plugins": ["./plugins/handles.ts"], "rules": { "handles/dropped-task": "warn" } }

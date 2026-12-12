@@ -11,17 +11,24 @@
 //! |---|---|---|
 //! | `init` | `{version, plugins: [absolute path], kinds: [PascalCase name by kind value]}` | `{host, rules: [{name, meta}], errors: [{plugin, message}]}` |
 //! | `configure` | `{rules: {name: options}}` | `null` |
-//! | `lintFile` | `{path, source, rules: [name], tree: Tree?, matches: [], flows: []}` | `{diagnostics, errors, usesNodes, timings}` |
+//! | `lintFile` | `{path, source, rules: [name], options: {name: options}, tree: Tree?, matches: [], flows: [Flow]?, recordTypes?}` | `{diagnostics, errors, usesNodes, timings, typeQueries}` |
 //! | `shutdown` | `null` | `null`, then the host exits |
+//!
+//! `lintFile.options` holds the options of the file's settings (top-level `rules`, then the
+//! matching `overrides`) and takes precedence over `configure`.
 //!
 //! Requests from the host to nlint while a call is in flight, answered by the caller's
 //! callback: `types/typeOf {span}` (a string or `null`), `types/implements {span, trait}`
-//! (`"holds"`, `"notProven"`, `"invalid"` or `"unknown"`) and `file/tree {}` (a `Tree`, used
-//! when `lintFile` was sent without one).
+//! (`"holds"`, `"notProven"`, `"invalid"` or `"unknown"`), `types/definition {span}`
+//! (`{path, file, start, end}` or `null`) and `file/tree {}` (a `Tree`, used when `lintFile`
+//! was sent without one).
 //!
 //! A `Tree` is the [`crate::syntax::Tree`] columns as base64 of little-endian arrays:
-//! `{kind (u16), parent, firstTok, lastTok, subtreeEnd, tokStart (u32), sourceLen}`.
-//! `matches` and `flows` are reserved for patterns (M3) and flows (M7) and are sent empty.
+//! `{kind (u16), parent, firstTok, lastTok, subtreeEnd, tokStart (u32), tokKind (u16),
+//! sourceLen}`. It is the main tree with the macro overlay spliced in
+//! ([`crate::syntax::Overlay::merged`]). `flows` is sent only when an enabled rule declares
+//! `meta.needs.flows`, as `[{root, subject, steps: [{kind, name, callee, node, args: [id],
+//! start, end}]}]` with node ids of that tree. `matches` is reserved and sent empty.
 //!
 //! The host exits when its stdin closes, so it never outlives nlint, and [`Host`]'s `Drop`
 //! closes stdin and kills the child if it does not exit promptly.
@@ -202,6 +209,37 @@ pub fn install_script() -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// The wire form of the maximal flows of `tree` (see the module docs).
+pub fn encode_flows(tree: &Tree) -> Value {
+    let id = |n: crate::syntax::NodeId| Value::Int(i64::from(n.0));
+    Value::Array(
+        crate::flow::flows(tree)
+            .iter()
+            .map(|f| {
+                let steps = f.steps.iter().map(|s| {
+                    Value::object([
+                        ("kind", Value::from(s.kind.as_str())),
+                        ("name", Value::from(s.name)),
+                        ("callee", Value::from(s.callee)),
+                        ("node", id(s.node)),
+                        (
+                            "args",
+                            Value::Array(s.args.iter().map(|&a| id(a)).collect()),
+                        ),
+                        ("start", Value::Int(i64::from(s.span.start))),
+                        ("end", Value::Int(i64::from(s.span.end))),
+                    ])
+                });
+                Value::object([
+                    ("root", id(f.root)),
+                    ("subject", id(f.subject)),
+                    ("steps", Value::Array(steps.collect())),
+                ])
+            })
+            .collect(),
+    )
+}
+
 /// Standard base64 with padding.
 pub fn base64(bytes: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -241,6 +279,7 @@ pub fn encode_tree(tree: &Tree) -> Value {
         ("lastTok", Value::from(le_u32(&tree.node_last_tok))),
         ("subtreeEnd", Value::from(le_u32(&tree.node_subtree_end))),
         ("tokStart", Value::from(le_u32(&tree.tok_start))),
+        ("tokKind", Value::from(le_u16(&tree.tok_kind))),
         ("sourceLen", Value::Int(tree.source.len() as i64)),
     ])
 }

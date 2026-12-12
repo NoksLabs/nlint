@@ -1,0 +1,16 @@
+rules:
+  help/calls group=plugin fixable=- types=false default=off
+  help/where group=plugin fixable=- types=false default=off
+  help/bad-kind group=plugin fixable=- types=false default=off
+report:
+src/lib.rs:1:1: error[plugin-error]: rule `help/bad-kind` threw: Error: unknown node kind `Nope` (help.ts:43:17)
+src/lib.rs:2:13: warning[help/calls]: receiver=null callee=PathExpr name=Some args=[1]
+src/lib.rs:2:13: warning[help/calls]: receiver=`Some(1)` callee=NameRef name=map args=[|x| x + 1]
+src/lib.rs:2:13: warning[help/calls]: receiver=`Some(1).map(|x| x + 1)` callee=NameRef name=unwrap args=[]
+src/lib.rs:2:13: warning[help/where]: in fn main, closest includes self: true, ancestors: LetStmt < StmtList < BlockExpr < Fn < SourceFile
+src/lib.rs:3:5: warning[help/calls]: receiver=null callee=PathExpr name=drop args=[v]
+src/lib.rs:4:5: warning[help/calls]: receiver=null callee=ParenExpr name=null args=[2 | 3]
+src/lib.rs:4:6: warning[help/calls]: receiver=null callee=PathExpr name=make args=[]
+src/lib.rs:5:5: warning[help/calls]: receiver=null callee=PathExpr name=spawn args=[async {}]
+9 problems (1 error, 8 warnings)
+host process: exited

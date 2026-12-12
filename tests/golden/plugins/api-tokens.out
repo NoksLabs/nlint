@@ -1,0 +1,14 @@
+rules:
+  tok/async-fn group=plugin fixable=- types=false default=off
+  tok/comments group=plugin fixable=- types=false default=off
+  tok/mut-ref group=plugin fixable=- types=false default=off
+report:
+src/lib.rs:5:14: warning[tok/async-fn]: async fn (63 tokens, first `Comment`)
+src/lib.rs:5:14: warning[tok/comments]: comments: [Comment "// A plain comment before the docs.", OuterDocComment "/// Docs for `load`.", Comment "// A second comment."]
+src/lib.rs:6:13: warning[tok/mut-ref]: &mut: Amp MutKw Whitespace Star Ident
+src/lib.rs:7:13: warning[tok/mut-ref]: &: Amp Whitespace Star Ident
+src/lib.rs:11:4: warning[tok/comments]: comments: []
+src/lib.rs:13:17: warning[tok/comments]: comments: [Comment "/* inline */"]
+src/lib.rs:15:4: warning[tok/comments]: comments: []
+7 problems (0 errors, 7 warnings)
+host process: exited

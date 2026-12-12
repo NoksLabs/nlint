@@ -236,6 +236,9 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
         let p = plugin_host.as_mut();
         if opts.fix {
             let mut r = plugins::lint_and_fix(p, target, &source, &registry, &settings, &mut types);
+            if let Some(why) = &r.rejected {
+                err.push_str(&format!("nlint: {shown}: {why}\n"));
+            }
             if r.source != source {
                 if let Err(e) = fs::write(file, &r.source) {
                     err.push_str(&format!("nlint: cannot write {shown}: {e}\n"));

@@ -23,10 +23,11 @@ use super::{Glob, globs};
 use crate::engine::{LineIndex, Registry, Severity};
 use crate::json::{self, Value};
 use crate::pattern::{Pattern, PatternError, PatternRule, Relation, RuleObj, StopBy};
-use crate::syntax::{Kind, SyntaxKind};
+use crate::syntax::{Kind, MacroPaths, SyntaxKind};
 
 /// Parses the `patterns` value. `src` is the whole config text, for error positions.
-pub fn parse(v: &Value, src: &str) -> Result<Vec<Arc<PatternRule>>, String> {
+/// `macros` are the configured `exprArgs` macros, overlaid in patterns as in source files.
+pub fn parse(v: &Value, src: &str, macros: &MacroPaths) -> Result<Vec<Arc<PatternRule>>, String> {
     let Value::Array(items) = v else {
         return Err("`patterns`: expected an array".to_string());
     };
@@ -75,7 +76,7 @@ pub fn parse(v: &Value, src: &str) -> Result<Vec<Arc<PatternRule>>, String> {
         {
             return Err(format!("`{at}`: needs `pattern` or `kind`"));
         }
-        let rule = rule_obj(&rule_fields, &at, src)?;
+        let rule = rule_obj(&rule_fields, &at, src, macros)?;
         let message = message.unwrap_or_else(|| match &rule.pattern {
             Some(p) => format!("matches `{}`", p.text),
             None => format!("matches `{id}`"),
@@ -103,12 +104,17 @@ pub fn rule_from_value(v: &Value, at: &str, src: &str) -> Result<RuleObj, String
     {
         return Err(format!("`{at}`: unknown key `{k}`"));
     }
-    rule_obj(&fields, at, src)
+    rule_obj(&fields, at, src, &MacroPaths::default())
 }
 
 const RULE_KEYS: [&str; 5] = ["pattern", "kind", "inside", "has", "not"];
 
-fn rule_obj(fields: &[(&String, &Value)], at: &str, src: &str) -> Result<RuleObj, String> {
+fn rule_obj(
+    fields: &[(&String, &Value)],
+    at: &str,
+    src: &str,
+    macros: &MacroPaths,
+) -> Result<RuleObj, String> {
     let mut rule = RuleObj::default();
     for (k, v) in fields {
         let here = format!("{at}.{k}");
@@ -116,13 +122,14 @@ fn rule_obj(fields: &[(&String, &Value)], at: &str, src: &str) -> Result<RuleObj
             "pattern" => {
                 let text = string(v, &here)?;
                 rule.pattern = Some(
-                    Pattern::compile(&text).map_err(|e| pattern_error(src, &here, &text, &e))?,
+                    Pattern::compile_with(&text, macros)
+                        .map_err(|e| pattern_error(src, &here, &text, &e))?,
                 );
             }
             "kind" => rule.kind = Some(kind(&string(v, &here)?, &here)?),
-            "inside" => rule.inside = Some(Box::new(relation(v, &here, src)?)),
-            "has" => rule.has = Some(Box::new(relation(v, &here, src)?)),
-            "not" => rule.not = Some(Box::new(sub_rule(v, &here, src, &[])?)),
+            "inside" => rule.inside = Some(Box::new(relation(v, &here, src, macros)?)),
+            "has" => rule.has = Some(Box::new(relation(v, &here, src, macros)?)),
+            "not" => rule.not = Some(Box::new(sub_rule(v, &here, src, &[], macros)?)),
             other => return Err(format!("`{at}`: unknown key `{other}`")),
         }
     }
@@ -130,7 +137,13 @@ fn rule_obj(fields: &[(&String, &Value)], at: &str, src: &str) -> Result<RuleObj
 }
 
 /// A nested rule object; `extra` lists keys the caller handles (`stopBy`, `field`).
-fn sub_rule(v: &Value, at: &str, src: &str, extra: &[&str]) -> Result<RuleObj, String> {
+fn sub_rule(
+    v: &Value,
+    at: &str,
+    src: &str,
+    extra: &[&str],
+    macros: &MacroPaths,
+) -> Result<RuleObj, String> {
     let Value::Object(fields) = v else {
         return Err(format!("`{at}`: expected a rule object"));
     };
@@ -147,11 +160,11 @@ fn sub_rule(v: &Value, at: &str, src: &str, extra: &[&str]) -> Result<RuleObj, S
             "`{at}`: needs at least one of `pattern`, `kind`, `inside`, `has`, `not`"
         ));
     }
-    rule_obj(&keep, at, src)
+    rule_obj(&keep, at, src, macros)
 }
 
-fn relation(v: &Value, at: &str, src: &str) -> Result<Relation, String> {
-    let rule = sub_rule(v, at, src, &["stopBy", "field"])?;
+fn relation(v: &Value, at: &str, src: &str, macros: &MacroPaths) -> Result<Relation, String> {
+    let rule = sub_rule(v, at, src, &["stopBy", "field"], macros)?;
     let Value::Object(fields) = v else {
         unreachable!("sub_rule checked the object");
     };
@@ -162,7 +175,7 @@ fn relation(v: &Value, at: &str, src: &str) -> Result<Relation, String> {
             ("stopBy", Value::String(s)) if s == "neighbor" => stop_by = StopBy::Neighbor,
             ("stopBy", Value::String(s)) if s == "end" => stop_by = StopBy::End,
             ("stopBy", Value::Object(_)) => {
-                stop_by = StopBy::Rule(Box::new(sub_rule(fv, &here, src, &[])?));
+                stop_by = StopBy::Rule(Box::new(sub_rule(fv, &here, src, &[], macros)?));
             }
             ("stopBy", _) => {
                 return Err(format!(

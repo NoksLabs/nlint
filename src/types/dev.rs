@@ -6,7 +6,7 @@
 //! ```
 //!
 //! Stdout holds only stable lines (`readiness:`, `type:`, `implements …:`, and with
-//! `--locations` the `definition:` and `implementation:` lines), so that it can be compared
+//! `--locations` the `type definition:`, `definition:` and `implementation:` lines), so that it can be compared
 //! exactly. Details that vary between machines (binary, version, timing, error text) go to
 //! stderr. The workspace root defaults to the nearest ancestor of `<file>` that holds a
 //! `Cargo.toml`. `--utf16` stops offering UTF-8 positions, to test the conversion. All
@@ -112,6 +112,7 @@ pub fn run(args: &[String]) -> u8 {
         trait_path: t.clone(),
     }));
     if locations {
+        queries.push(Query::TypeDefinition(span));
         queries.push(Query::Definition(span));
         queries.push(Query::Implementations(span));
     }
@@ -126,6 +127,7 @@ pub fn run(args: &[String]) -> u8 {
             Query::Implements { trait_path, .. } => {
                 println!("implements {trait_path}: {}", show(&answer));
             }
+            Query::TypeDefinition(_) => println!("type definition: {}", show(&answer)),
             Query::Definition(_) => println!("definition: {}", show(&answer)),
             Query::Implementations(_) => println!("implementation: {}", show(&answer)),
         }
@@ -147,6 +149,12 @@ fn usage() -> u8 {
 fn show(answer: &Answer) -> String {
     match answer {
         Answer::Type(t) => t.clone(),
+        Answer::TypeDefinition { path, location } => format!(
+            "{path} at {}:{}..{}",
+            location.file.display(),
+            location.span.start,
+            location.span.end
+        ),
         Answer::Holds => "holds".to_string(),
         Answer::NotProven => "notProven".to_string(),
         Answer::Invalid => "invalid".to_string(),

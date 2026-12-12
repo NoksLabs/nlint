@@ -1,0 +1,9 @@
+$ nlint fix
+src/lib.rs:1:7: warning[bad/break-fn]: breaks the parameter list
+  fix: breaks the parameter list
+1 problem (0 errors, 1 warning), 1 fixable with --fix
+fixed 1 problem
+stderr: nlint: src/lib.rs: 1 fix from `bad/break-fn` was not applied: the result has 10 more syntax errors
+exit: 0
+=== src/lib.rs after fix
+fn new(a: u8) -> u8 { a }

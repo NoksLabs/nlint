@@ -25,6 +25,8 @@ pub enum Readiness {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Query {
     TypeOf(Span),
+    /// Where the type of the expression at `span` is defined, with its canonical path.
+    TypeDefinition(Span),
     Definition(Span),
     Implementations(Span),
     /// Does the type of the expression at `span` implement `trait_path`?
@@ -43,6 +45,12 @@ pub struct Location {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
     Type(String),
+    /// The first named type in an expression's type (outermost first; references and pointers
+    /// are looked through): its path (`alloc::vec::Vec`) and the location of its name.
+    TypeDefinition {
+        path: String,
+        location: Location,
+    },
     Locations(Vec<Location>),
     Holds,
     NotProven,

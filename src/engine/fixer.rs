@@ -10,30 +10,37 @@ pub const MAX_PASSES: usize = 10;
 /// Applies the non-conflicting subset of `fixes` to `source`. Returns the new text and how
 /// many fixes were applied.
 pub fn apply(source: &str, fixes: &[&Fix]) -> (String, usize) {
+    let (text, taken) = apply_tracked(source, fixes);
+    (text, taken.len())
+}
+
+/// [`apply`], returning the indices (into `fixes`) of the fixes applied, in source order.
+pub fn apply_tracked(source: &str, fixes: &[&Fix]) -> (String, Vec<usize>) {
     // A fix's edits are applied together or not at all, so each fix is one unit spanning
     // from its first edit to its last.
-    let mut units: Vec<(Span, &Fix)> = fixes
+    let mut units: Vec<(Span, usize, &Fix)> = fixes
         .iter()
-        .filter(|f| !f.edits.is_empty())
-        .filter(|f| {
+        .enumerate()
+        .filter(|(_, f)| !f.edits.is_empty())
+        .filter(|(_, f)| {
             f.edits.iter().all(|e| {
                 e.span.start <= e.span.end
                     && source.is_char_boundary(e.span.start as usize)
                     && source.is_char_boundary(e.span.end as usize)
             })
         })
-        .map(|f| {
+        .map(|(i, f)| {
             let start = f.edits.iter().map(|e| e.span.start).min().unwrap_or(0);
             let end = f.edits.iter().map(|e| e.span.end).max().unwrap_or(0);
-            (Span { start, end }, *f)
+            (Span { start, end }, i, *f)
         })
         .collect();
-    units.sort_by_key(|(span, _)| *span);
+    units.sort_by_key(|(span, i, _)| (*span, *i));
 
     let mut out = String::with_capacity(source.len());
     let mut last: Option<u32> = None;
-    let mut applied = 0;
-    for (span, fix) in units {
+    let mut applied = Vec::new();
+    for (span, i, fix) in units {
         if last.is_some_and(|end| span.start <= end) {
             continue;
         }
@@ -49,7 +56,7 @@ pub fn apply(source: &str, fixes: &[&Fix]) -> (String, usize) {
             pos = e.span.end as usize;
         }
         last = Some(span.end);
-        applied += 1;
+        applied.push(i);
     }
     out.push_str(&source[last.unwrap_or(0) as usize..]);
     (out, applied)

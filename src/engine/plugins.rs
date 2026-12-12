@@ -68,6 +68,8 @@ pub struct Plugins {
     send_tree: bool,
     /// The crash has been reported; plugin rules are skipped from now on.
     crash_reported: bool,
+    /// The config directory, canonical: `types.definition` files are shown relative to it.
+    base: PathBuf,
 }
 
 impl Plugins {
@@ -208,6 +210,7 @@ pub fn load(
             host,
             send_tree: true,
             crash_reported: false,
+            base: crate::types::text::normalize(base),
         }),
     })
 }
@@ -273,7 +276,7 @@ pub fn lint(
     settings: &Settings,
     types: &mut Types,
 ) -> Vec<Reported> {
-    let parse = syntax_api::parse_full(source, file.edition);
+    let parse = syntax_api::parse_with(source, file.edition, &settings.macros);
     lint_tree(plugins, file, &parse, registry, settings, types)
 }
 
@@ -318,10 +321,11 @@ pub fn lint_and_fix(
     types: &mut Types,
 ) -> Fixed {
     super::fix_loop(source, |text| {
-        let parse = syntax_api::parse_full(text, file.edition);
+        let parse = syntax_api::parse_with(text, file.edition, &settings.macros);
         let on_disk = text == source;
         let p = plugins.as_deref_mut();
-        lint_inner(p, file, &parse, registry, settings, types, on_disk)
+        let diags = lint_inner(p, file, &parse, registry, settings, types, on_disk);
+        (diags, parse.errors.len())
     })
 }
 
@@ -459,26 +463,28 @@ fn run_plugins(
     let error_severity = settings.severity(registry, PLUGIN_ERROR);
     let source = tree.source.as_str();
     if types_ok && types.prefetch {
-        record_and_prefetch(plugins, target, tree, &type_aware, types);
+        let flows = rules
+            .iter()
+            .any(|r| r.meta.needs.types && r.meta.needs.flows)
+            .then(|| host::encode_flows(tree));
+        let params = lint_params(plugins, target, tree, &type_aware, settings, flows, true);
+        record_and_prefetch(plugins, target, tree, params, types);
     }
-    let params = Value::object([
-        ("path", Value::from(target.path)),
-        ("source", Value::from(source)),
-        (
-            "rules",
-            Value::Array(enabled.iter().map(|&n| Value::from(n)).collect()),
-        ),
-        (
-            "tree",
-            if plugins.send_tree {
-                host::encode_tree(tree)
-            } else {
-                Value::Null
-            },
-        ),
-        ("matches", Value::Array(Vec::new())),
-        ("flows", Value::Array(Vec::new())),
-    ]);
+    let flows = rules
+        .iter()
+        .any(|r| r.meta.needs.flows && enabled.contains(&r.meta.name.as_str()))
+        .then(|| host::encode_flows(tree));
+    let params = lint_params(
+        plugins,
+        target,
+        tree,
+        &enabled,
+        settings,
+        flows.clone(),
+        false,
+    );
+    let base = plugins.base.clone();
+    let base = base.as_path();
     let mut on_request = |method: &str, p: &Value| -> Result<Value, String> {
         match method {
             "file/tree" => Ok(host::encode_tree(tree)),
@@ -491,6 +497,23 @@ fn run_plugins(
                     Answer::Type(t) => Value::from(t),
                     _ => Value::Null,
                 })
+            }
+            "types/definition" => {
+                let span = wire_span(p.get("span"), source).ok_or("invalid span")?;
+                let Some(types) = types.usable() else {
+                    return Ok(Value::Null);
+                };
+                Ok(
+                    match types.query(target.file, &Query::TypeDefinition(span)) {
+                        Answer::TypeDefinition { path, location } => Value::object([
+                            ("path", Value::from(path)),
+                            ("file", Value::from(shown_file(base, &location.file))),
+                            ("start", Value::Int(i64::from(location.span.start))),
+                            ("end", Value::Int(i64::from(location.span.end))),
+                        ]),
+                        _ => Value::Null,
+                    },
+                )
             }
             "types/implements" => {
                 let span = wire_span(p.get("span"), source).ok_or("invalid span")?;
@@ -570,23 +593,28 @@ fn run_plugins(
     out
 }
 
-/// The recording pass: runs the type-aware rules with `recordTypes`, so that `ctx.types.*`
-/// only records its queries, then prefetches them all at once. Its diagnostics are dropped.
-fn record_and_prefetch(
-    plugins: &mut Plugins,
+/// The `lintFile` request for `rules` over `tree`. `record` asks for the recording pass.
+fn lint_params(
+    plugins: &Plugins,
     target: FileRef<'_>,
     tree: &Tree,
     rules: &[&str],
-    types: &mut Types,
-) {
-    let source = tree.source.as_str();
-    let params = Value::object([
+    settings: &Settings,
+    flows: Option<Value>,
+    record: bool,
+) -> Value {
+    let options = rules
+        .iter()
+        .filter_map(|&n| Some((n.to_string(), settings.options.get(n)?.clone())))
+        .collect();
+    let mut members = vec![
         ("path", Value::from(target.path)),
-        ("source", Value::from(source)),
+        ("source", Value::from(tree.source.as_str())),
         (
             "rules",
             Value::Array(rules.iter().map(|&n| Value::from(n)).collect()),
         ),
+        ("options", Value::Object(options)),
         (
             "tree",
             if plugins.send_tree {
@@ -596,9 +624,36 @@ fn record_and_prefetch(
             },
         ),
         ("matches", Value::Array(Vec::new())),
-        ("flows", Value::Array(Vec::new())),
-        ("recordTypes", Value::Bool(true)),
-    ]);
+    ];
+    if let Some(f) = flows {
+        members.push(("flows", f));
+    }
+    if record {
+        members.push(("recordTypes", Value::Bool(true)));
+    }
+    Value::object(members)
+}
+
+/// `file` relative to the config directory `base` (`/`-separated) when inside it, else the
+/// absolute path.
+fn shown_file(base: &Path, file: &Path) -> String {
+    let file = crate::types::text::normalize(file);
+    file.strip_prefix(base)
+        .unwrap_or(&file)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// The recording pass: runs the type-aware rules with `recordTypes`, so that `ctx.types.*`
+/// only records its queries, then prefetches them all at once. Its diagnostics are dropped.
+fn record_and_prefetch(
+    plugins: &mut Plugins,
+    target: FileRef<'_>,
+    tree: &Tree,
+    params: Value,
+    types: &mut Types,
+) {
+    let source = tree.source.as_str();
     let mut on_request = |method: &str, _: &Value| -> Result<Value, String> {
         match method {
             "file/tree" => Ok(host::encode_tree(tree)),
@@ -620,6 +675,7 @@ fn record_and_prefetch(
         };
         let query = match q.get("method").and_then(Value::as_str) {
             Some("types/typeOf") => Query::TypeOf(span),
+            Some("types/definition") => Query::TypeDefinition(span),
             Some("types/implements") => Query::Implements {
                 span,
                 trait_path: q

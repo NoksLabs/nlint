@@ -1,0 +1,7 @@
+// Visitors and built-in rules see inside std macros and `macros.exprArgs`.
+{
+  "plugins": ["./plugins/m.ts"],
+  "macros": { "exprArgs": ["log::info"] },
+  "rules": { "m/unwrap": "warn", "nlint/unwrap-used": "warn" },
+  "patterns": [{ "id": "local/unwrap", "pattern": "$X.unwrap()", "message": "pattern: `$X`" }]
+}

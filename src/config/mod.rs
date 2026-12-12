@@ -7,7 +7,8 @@
 //!   "rules": { "nlint/unwrap-used": "error", "nlint/dbg-macro": ["warn", { "any": "options" }] },
 //!   "overrides": [{ "files": ["tests/**"], "rules": { "nlint/unwrap-used": "off" } }],
 //!   "ignore": ["generated/", "*.pb.rs"],
-//!   "patterns": [{ "id": "local/no-unwrap", "pattern": "$X.unwrap()", "message": "..." }]
+//!   "patterns": [{ "id": "local/no-unwrap", "pattern": "$X.unwrap()", "message": "..." }],
+//!   "macros": { "exprArgs": ["log::info", "tracing::debug"] }
 //! }
 //! ```
 //!
@@ -16,7 +17,9 @@
 //! Globs are relative to the directory of the config file (see [`glob`]).
 //! `types` is `"rust-analyzer"` or `"none"` (the default); `nlint check --types` overrides it.
 //! `patterns` holds pattern rules
-//! (see [`patterns`]). Unknown keys are errors.
+//! (see [`patterns`]). `macros.exprArgs` lists macros whose arguments are parsed as expressions,
+//! like `format!`'s, so that rules, patterns, flows and plugins see inside them (see
+//! [`MacroPaths`]). Unknown keys are errors.
 
 pub mod glob;
 pub mod patterns;
@@ -30,6 +33,7 @@ use crate::engine::rules::{DEPRECATED_RULE, UNKNOWN_RULE};
 use crate::engine::{Registry, Reported, Settings, Severity, Span};
 use crate::json::{self, ParseOptions, Value};
 use crate::pattern::PatternRule;
+use crate::syntax::MacroPaths;
 
 pub use glob::Glob;
 
@@ -64,6 +68,8 @@ pub struct Config {
     pub ignore: Vec<Glob>,
     /// Pattern rules, in config order.
     pub patterns: Vec<Arc<PatternRule>>,
+    /// `macros.exprArgs`: macros overlaid on top of the std list.
+    pub macros: Arc<MacroPaths>,
 }
 
 /// Reads and parses a config file. Errors are prefixed with the path.
@@ -88,6 +94,7 @@ pub fn parse(src: &str) -> Result<Config, String> {
         source: src.to_string(),
         ..Config::default()
     };
+    let mut pattern_value = None;
     for (key, v) in members {
         match key.as_str() {
             "$schema" => {}
@@ -98,7 +105,9 @@ pub fn parse(src: &str) -> Result<Config, String> {
             },
             "rules" => config.rules = rule_settings(&v, "rules")?,
             "ignore" => config.ignore = globs(&v, "ignore")?,
-            "patterns" => config.patterns = patterns::parse(&v, src)?,
+            // Compiled below, once `macros` is known.
+            "patterns" => pattern_value = Some(v),
+            "macros" => config.macros = Arc::new(macros(&v)?),
             "overrides" => {
                 let Value::Array(items) = v else {
                     return Err("`overrides`: expected an array".to_string());
@@ -124,7 +133,31 @@ pub fn parse(src: &str) -> Result<Config, String> {
             other => return Err(format!("unknown key `{other}`")),
         }
     }
+    if let Some(v) = pattern_value {
+        config.patterns = patterns::parse(&v, src, &config.macros)?;
+    }
     Ok(config)
+}
+
+/// `{"exprArgs": ["log::info", ...]}`.
+fn macros(v: &Value) -> Result<MacroPaths, String> {
+    let Value::Object(members) = v else {
+        return Err("`macros`: expected an object".to_string());
+    };
+    let mut out = MacroPaths::default();
+    for (k, mv) in members {
+        match k.as_str() {
+            "exprArgs" => {
+                let Value::Array(items) = mv else {
+                    return Err("`macros.exprArgs`: expected an array of strings".to_string());
+                };
+                let paths = strings(&Value::Array(items.clone()), "macros.exprArgs")?;
+                out = MacroPaths::parse(&paths).map_err(|e| format!("`macros.exprArgs`: {e}"))?;
+            }
+            other => return Err(format!("`macros`: unknown key `{other}`")),
+        }
+    }
+    Ok(out)
 }
 
 fn strings(v: &Value, at: &str) -> Result<Vec<String>, String> {
@@ -180,10 +213,17 @@ fn rule_settings(v: &Value, at: &str) -> Result<Vec<RuleSetting>, String> {
 impl Config {
     /// Settings for the file at `rel` (relative to the config directory, `/`-separated).
     pub fn settings_for(&self, rel: &str) -> Settings {
-        let mut settings = Settings::default();
+        let mut settings = Settings {
+            macros: Arc::clone(&self.macros),
+            ..Settings::default()
+        };
+        // As in ESLint, a setting without options keeps the options set before it.
         let mut apply = |rules: &[RuleSetting]| {
             for r in rules {
                 settings.severities.insert(r.name.clone(), r.severity);
+                if let Some(o) = &r.options {
+                    settings.options.insert(r.name.clone(), o.clone());
+                }
             }
         };
         apply(&self.rules);

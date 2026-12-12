@@ -8,7 +8,9 @@
 //! steps, `matches_prefix` / `matches_exactly` / `find_sequences`, and a written list of what
 //! never becomes a step. See `README.md` in this directory for that list and the known gaps.
 //!
-//! Flows are built from the main tree only (not the macro overlay) and need no types.
+//! Flows need no types. They are built from whatever tree is passed: the engine and the plugin host pass
+//! the main tree with the macro overlay spliced in ([`crate::syntax::Overlay::merged`]), so flows inside
+//! `vec![...]` and other parsed macro arguments are found too.
 
 pub mod dev;
 

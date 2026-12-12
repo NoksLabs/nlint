@@ -2,5 +2,6 @@ span: 37..38 "x"
 readiness: unavailable
 type: unknown
 implements ::core::clone::Clone: unknown
+type definition: unknown
 definition: unknown
 implementation: unknown

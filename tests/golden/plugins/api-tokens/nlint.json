@@ -1,0 +1,5 @@
+// ctx.tokens and ctx.comments.
+{
+  "plugins": ["./plugins/tok.ts"],
+  "rules": { "tok/async-fn": "warn", "tok/comments": "warn", "tok/mut-ref": "warn" }
+}

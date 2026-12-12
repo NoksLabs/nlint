@@ -108,7 +108,47 @@ EXPR_STMT
 ```
 
 Common kinds: `Fn`, `Impl`, `Struct`, `Enum`, `Use`, `CallExpr`, `MethodCallExpr`, `MacroCall`, `MatchExpr`,
-`IfExpr`, `LetStmt`, `ClosureExpr`, `TryExpr`, `AwaitExpr`, `PathExpr`.
+`IfExpr`, `LetStmt`, `ExprStmt`, `ClosureExpr`, `TryExpr`, `AwaitExpr`, `PathExpr`.
+
+`nlint.d.ts` lists every kind in the `NodeKind` type, so a misspelled visitor key or `ofKind` argument is an
+error in the editor, not at run time.
+
+### Spans of items
+
+An item node (`Fn`, `Struct`, `Enum`, `Impl`, `Trait`, `Mod`, `Use`, `Const`, `Static`, `TypeAlias`, macro
+definitions, fields and variants) starts at its first leading comment or attribute, as in rust-analyzer. So
+for a documented function, `node.start` is the start of its `///` line, and `ctx.text(fnNode)` begins with
+the doc comment. To point at the item itself, report on its name
+(`ctx.children(node).find((c) => c.kind === "Name")`). To read the comments, use `ctx.comments(node)`.
+
+### Macros
+
+Macro arguments are token trees for the parser. nlint parses the arguments of these macros a second time, as
+expressions, and hangs the result under the `MacroCall` as its last child:
+
+- `assert!`, `assert_eq!`, `assert_ne!`, their `debug_` forms, `dbg!`, `print!`, `println!`, `eprint!`,
+  `eprintln!`, `format!`, `format_args!`, `write!`, `writeln!`, `panic!`, `todo!`, `unimplemented!`,
+  `unreachable!` (an argument list), `vec!` (an array) and `matches!`, written bare or with a `std::`,
+  `core::` or `alloc::` prefix;
+- the macros listed under `macros.exprArgs` in `nlint.json`, parsed as an argument list:
+
+```jsonc
+"macros": { "exprArgs": ["log::info", "log::warn", "tracing::debug"] }
+```
+
+A configured path matches the call written with any ending of it: `log::info` matches `info!(...)`,
+`log::info!(...)` and `::log::info!(...)`, but not `other::info!(...)`. Paths are not resolved, so `info!`
+matches whichever `info` macro is in scope.
+
+Visitors, `ctx.ofKind`, flows, built-in rules and pattern rules all see those nodes. Their spans are real
+source spans, so reports inside `assert!(x.unwrap() > 0)` land on `x.unwrap()`. The limits:
+
+- Any other macro's arguments stay a `TokenTree`: there is no expansion, and `macro_rules!` bodies are
+  never parsed as code.
+- Arguments that do not parse as an argument list get no second parse: `log::info!(target: "db", "...")`,
+  or tracing's `?x` and `%x` field sigils.
+- Inside a second parse, a nested macro call has its own `TokenTree` node as well as the main tree's, so a
+  `TokenTree` visitor can see the same brackets twice.
 
 ## The rule API
 
@@ -119,6 +159,7 @@ defineRule({
     return {
       MethodCallExpr(node) { ... },       // on entering each node of that kind
       "Fn:exit"(node) { ... },            // on leaving it
+      Flow(flow) { ... },                 // once per call chain (needs meta.needs.flows)
     };
   },
 });
@@ -133,7 +174,7 @@ defineRule({
 | `messages` | Message templates; `{{ key }}` is filled from `data` in the report. |
 | `group` | A label such as `"correctness"`, `"suspicious"`, `"style"` or `"restriction"`. |
 | `fixable` | `"fix"` to allow `fix` in reports; `"suggestion"` for suggestions only; `"dangerous"` for unsafe fixes. |
-| `needs` | `{ types: true }` for rules that call `ctx.types` (see below). |
+| `needs` | `{ types: true }` for rules that call `ctx.types`, `{ flows: true }` for `ctx.flow` and the `Flow` visitor (see below). |
 | `docs`, `deprecated`, `replacedBy` | Documentation and deprecation. |
 
 ### `ctx`
@@ -142,15 +183,86 @@ defineRule({
 |---|---|
 | `ctx.id` | The full rule name, `local/no-expect`. |
 | `ctx.path` | The file, relative to `nlint.json`, `/`-separated. |
-| `ctx.options` | The options from `["warn", { ... }]` in `nlint.json`. |
+| `ctx.options` | The options from `["warn", { ... }]` in `nlint.json`, with matching `overrides` applied. |
 | `ctx.text(node)` | The source text of a node or span. |
 | `ctx.parent(node)`, `ctx.children(node)` | Walk the tree. |
+| `ctx.ancestors(node)` | Parent, grandparent, ... up to the `SourceFile`. |
+| `ctx.closest(node, kind)` | `node` itself or its nearest ancestor of `kind`, or `null`. |
 | `ctx.ofKind(kind)` | Every node of a kind in the file, in source order. |
+| `ctx.call(node)` | `{ receiver, callee, name, args }` of a `MethodCallExpr` or `CallExpr`, else `null` (below). |
+| `ctx.tokens(node)` | The node's tokens, whitespace and comments included (below). |
+| `ctx.comments(node)` | The comments right before the node (below). |
+| `ctx.flow(node)` | The call chain that `node` is a step of, for rules with `meta.needs.flows` (below). |
 | `ctx.report(report)` | Report a problem (below). |
 | `ctx.source` | The whole file. Offsets are UTF-8 bytes, so use `ctx.text` rather than slicing it. |
 | `ctx.types` | Type queries, for rules with `meta.needs.types`. |
 
 Nodes are `{ id, kind, start, end }`, with `start` and `end` as UTF-8 byte offsets.
+
+### Calls
+
+The tree has no field names, so `ctx.call` names the parts of a call:
+
+| Call | `receiver` | `callee` | `name` | `args` |
+|---|---|---|---|---|
+| `items.push(x)` | `items` | the `NameRef` `push` | `"push"` | `[x]` |
+| `exec::spawn(f)` | `null` | the `PathExpr` `exec::spawn` | `"spawn"` | `[f]` |
+| `(make())(2, 3)` | `null` | the `ParenExpr` | `null` | `[2, 3]` |
+
+`Some(x)` and other tuple constructors are `CallExpr`s too, so `ctx.call` returns `name: "Some"` for them.
+
+### Tokens and comments
+
+`ctx.tokens(node)` returns `{ kind, text, start, end }` for every token of the node, in order. Kinds are
+PascalCase token kinds (`TokenKind` in `nlint.d.ts`): `AsyncKw`, `MutKw`, `MoveKw`, `Amp`, `Plus`, `Ident`,
+`Whitespace`, `Comment`, `OuterDocComment`. Use them for what the tree does not name:
+
+```ts
+Fn(node) {
+  const isAsync = ctx.tokens(node).some((t) => t.kind === "AsyncKw");
+},
+RefExpr(node) {
+  const isMut = ctx.tokens(node).some((t) => t.kind === "MutKw");      // `&mut x` vs `&x`
+},
+```
+
+`ctx.comments(node)` returns the comment tokens (plain and doc) directly before the node's first significant
+token, in order, with only whitespace between them. That covers the comments an item holds before its
+`fn` or `#[...]` and comments that come before the node. A comment that ends the previous line of code, as in
+`foo(); // note`, belongs to that line and is left out.
+
+### Flows: call chains
+
+A flow is a value passed through calls: a **subject** plus ordered **steps**. Builder chains are flows:
+
+```rust
+button().label("Open").on_press(open).key("open")
+//  subject: button()     steps: label, on_press, key
+```
+
+nlint normalises the spellings, so `x.iter().map(f)`, `Iterator::map(x.iter(), f)` and `map(iter(x), f)` are
+all subject `x` with steps `iter`, `map`. A step is
+
+```ts
+{ kind: "method" | "path" | "call" | "try" | "await", name, callee, node, args, span }
+```
+
+`name` is the method or function name (`?` and `await` for those operators), `callee` is the callee as
+written (`Iterator::map`), `node` is the step's expression, `args` are the arguments other than the input,
+and `span` runs from the method name to the end of the call (`on_press(open)`), which is a good place to
+report. A flow is `{ subject, steps, node }`, where `node` is the outermost expression.
+
+Two ways to get flows, both needing `meta.needs.flows: true`:
+
+- the `Flow` visitor key, called once per maximal flow, when the walk reaches the flow's outermost node;
+- `ctx.flow(node)`, which returns the maximal flow that `node` is a step of (or the flow of the expression
+  inside parentheses), or `null`. Any step works: `ctx.flow` of the `label(...)` call above gives the whole
+  chain.
+
+What is not a step: closures (they are arguments, and chains inside them are separate flows), calls of
+upper-case names such as `Some(x)` and `Wrapper(x)`, and calls without arguments (`button()` is the
+subject). A plain call with arguments is a step whose input is its first argument, so `icon("x").on_press(f)`
+has subject `"x"` and steps `icon`, `on_press`.
 
 ### Reporting
 
@@ -181,8 +293,16 @@ defineRule<Options>({
 "rules": { "local/no-expect": ["error", { "allowIn": ["src/bin/"] }] }
 ```
 
-Options are read from the top-level `rules` only; options given under `overrides` do not reach `ctx.options`
-yet.
+Options under `overrides` apply to the files they match, after the top-level `rules`; the last matching
+override wins. As in ESLint, an override that gives only a severity keeps the options set before it:
+
+```jsonc
+"rules": { "local/no-expect": ["warn", { "allowIn": [] }] },
+"overrides": [
+  { "files": ["src/bin/**"], "rules": { "local/no-expect": ["error", { "allowIn": ["src/bin/"] }] } },
+  { "files": ["tests/**"], "rules": { "local/no-expect": "off" } }
+]
+```
 
 ## Fixes
 
@@ -213,6 +333,17 @@ When two fixes overlap or touch, nlint applies the first and re-lints, so the ot
 pass (up to 10 passes). Use `suggest: [{ messageId, fix }]` for changes that should never be applied
 automatically.
 
+After each pass, nlint parses the result. If it has more syntax errors than the text before the pass, the
+whole pass is dropped, fixing stops for that file, and nlint says so on stderr:
+
+```console
+nlint: src/lib.rs: 1 fix from `local/rename` was not applied: the result has 3 more syntax errors
+```
+
+Type-aware rules (below) run only in the first pass, because rust-analyzer reads the file from disk. After
+`nlint fix` writes a file, it lints it once more, so the type-aware diagnostics you see are those of the
+written text, but their fixes are applied only on the next `nlint fix` run.
+
 ## Type-aware rules
 
 With `"types": "rust-analyzer"` in `nlint.json` (or `--types rust-analyzer`), rules can ask rust-analyzer
@@ -241,9 +372,20 @@ src/main.rs:4:13: warning[local/option-unwrap]: `unwrap()` on `Option<u16>`
 That rule flags `port.unwrap()` on an `Option<u16>`, and leaves `"7".parse::<u32>().unwrap()` (a `Result`)
 alone.
 
-- `ctx.types.typeOf(node)` returns the type as rust-analyzer prints it, or `null` when it is unknown.
+- `ctx.types.typeOf(node)` returns the type as rust-analyzer prints it, or `null` when it is unknown. These
+  are display strings, not canonical names: default type arguments are printed
+  (`Vec<Option<u8>, Global>`, `HashMap<K, V, RandomState>`), names are not qualified, and two crates' `Task`
+  types print the same. Match on a prefix (`type?.startsWith("Option<")`) or use `definition`.
+- `ctx.types.definition(node)` returns where the expression's type is defined: `{ path, file, start, end }`,
+  or `null`. `path` is the defining module plus the name, as rust-analyzer gives it
+  (`alloc::vec::Vec`, `core::option::Option`, `my_crate::task::Task`), so it tells same-named types apart.
+  For a generic type it is the outermost named type (`Vec` for `Vec<Task<()>>`); references are looked
+  through. `file` is relative to `nlint.json` when the type is in your project, and absolute otherwise (for
+  the standard library and dependencies). Primitive types have no definition (`null`).
 - `ctx.types.implements(node, "::core::clone::Clone")` returns `"holds"`, `"notProven"` or `"unknown"`.
-  Never read `"unknown"` as "does not implement".
+  Never read `"unknown"` as "does not implement". rust-analyzer evaluates the predicate in the context of
+  the file, so it is `"unknown"` when the file cannot name the type or the trait (for example a type that is
+  not imported there), and for many generic standard types.
 - A rule must set `meta.needs.types: true` to use `ctx.types`; without it, the call throws.
 - rust-analyzer starts only when an enabled rule needs types. When it cannot run (not installed, or the
   workspace fails to load), type-aware rules are skipped with one note per run and the exit code does not
@@ -251,6 +393,123 @@ alone.
 - Type-aware rules may run twice per file: a first pass records every type question so that nlint can ask
   rust-analyzer all of them at once, then the real pass answers them. Keep `create` and visitors free of
   side effects.
+
+## Worked examples
+
+Both patterns come from builder-style UI frameworks and async runtimes. The names are generic; adapt them to
+your framework.
+
+### A builder-chain rule: `on_press` needs `key`
+
+Elements are built with chained calls, and an element that handles presses must carry a stable key:
+
+```rust
+vec![
+    button().label("Save").on_press(save).key("save"),
+    button().label("Open").on_press(open),            // no key
+]
+```
+
+```ts
+"press-needs-key": defineRule({
+  meta: {
+    group: "correctness",
+    needs: { flows: true },
+    messages: { missing: "an element with `on_press` needs a `key`" },
+  },
+  create(ctx) {
+    return {
+      Flow(flow) {
+        const press = flow.steps.find((s) => s.kind === "method" && s.name === "on_press");
+        if (!press || flow.steps.some((s) => s.name === "key")) return;
+        ctx.report({ node: press.span, messageId: "missing" });
+      },
+    };
+  },
+}),
+```
+
+```console
+src/lib.rs:10:32: error[ui/press-needs-key]: an element with `on_press` needs a `key`
+```
+
+The second chain is inside `vec![...]`, which nlint parses (see [Macros](#macros)). A chain inside a closure
+argument (`.on_press(|_| row().on_press(f))`) is a flow of its own and is checked on its own.
+
+### A handle rule: a spawned task that is dropped
+
+In many async frameworks, `spawn` returns a task handle, and dropping the handle cancels the task. A call to
+`spawn` that is a statement on its own drops its result at once:
+
+```rust
+exec::spawn(async { save().await });              // dropped: the task is cancelled
+let task = exec::spawn(async { load().await });   // kept
+exec::spawn(async { log().await }).detach();      // detached
+```
+
+The rule must not confuse the framework's `Task` with another type of the same name, so it compares the
+type's definition path, given in the options:
+
+```ts
+type Options = { types?: string[] };
+
+"no-dropped-task": defineRule<Options>({
+  meta: {
+    group: "correctness",
+    needs: { types: true },
+    messages: { dropped: "this `{{ type }}` is dropped, which cancels it; await, detach or store it" },
+  },
+  create(ctx) {
+    const handles = ctx.options?.types ?? [];
+    return {
+      ExprStmt(stmt) {
+        // `spawn(...);` as a statement of its own: the value is dropped.
+        const expr = ctx.children(stmt)[0];
+        if (!expr || ctx.call(expr)?.name !== "spawn") return;
+        const def = ctx.types.definition(expr);
+        if (def && handles.includes(def.path)) {
+          ctx.report({ node: expr, messageId: "dropped", data: { type: def.path } });
+        }
+      },
+    };
+  },
+}),
+```
+
+```jsonc
+"types": "rust-analyzer",
+"rules": { "tasks/no-dropped-task": ["error", { "types": ["my_app::exec::task::Task"] }] }
+```
+
+```console
+src/lib.rs:15:5: error[tasks/no-dropped-task]: this `my_app::exec::task::Task` is dropped, which cancels it; await, detach or store it
+```
+
+`.detach()` makes the statement a `MethodCallExpr` named `detach`, so it is not reported; `let task = ...` is
+a `LetStmt`. Find the path to put in the options with `ctx.types.definition` in a scratch rule, or with
+`nlint dev types <file> <start> <end> --locations`.
+
+## Suppression comments
+
+`// nlint-disable-next-line <rule>` applies to the next line of the file, literally, as in ESLint. An
+attribute or a second comment line between the directive and the code means the directive suppresses
+nothing; it is then reported as `unused-directive` and `nlint fix` removes it. Put the directive directly
+above the line that is reported:
+
+```rust
+#[inline]
+// nlint-disable-next-line local/no-expect -- startup only
+fn key() -> String { std::env::var("KEY").expect("KEY") }
+```
+
+For a documented item, the item's report starts at its first doc line (see [Spans of items](#spans-of-items)),
+so report on the item's name, or use `// nlint-disable-line` on the reported line.
+
+## Trust
+
+Plugins run in Node with your full user permissions: they can read and write files, start processes and use
+the network. There is no sandbox. Treat a plugin like any build dependency, and review plugins you did not
+write.
 
 ## Plugin errors
 

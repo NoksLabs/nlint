@@ -1,0 +1,5 @@
+{
+  "plugins": ["./plugins/tasks.ts"],
+  "types": "rust-analyzer",
+  "rules": { "tasks/no-dropped-task": ["error", { "types": ["handles::exec::task::Task"] }] }
+}

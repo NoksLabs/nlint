@@ -1,0 +1,4 @@
+$ nlint check
+src/lib.rs:4:5: error[tasks/no-dropped-task]: this `handles::exec::task::Task` is dropped, which cancels it; await, detach or store it
+1 problem (1 error, 0 warnings)
+exit: 1

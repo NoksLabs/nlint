@@ -1,0 +1,17 @@
+rules:
+  ui/press-needs-key group=correctness fixable=- types=false default=off
+  ui/chain-of group=style fixable=- types=false default=off
+  ui/flow-without-meta group=plugin fixable=- types=false default=off
+  ui/flow-call-without-meta group=plugin fixable=- types=false default=off
+report:
+src/ui.rs:1:1: error[plugin-error]: rule `ui/flow-without-meta` threw: Error: the Flow visitor needs `meta.needs.flows: true`
+src/ui.rs:1:1: error[plugin-error]: rule `ui/flow-call-without-meta` threw: Error: ctx.flow needs `meta.needs.flows: true` (ui.ts:51:17)
+src/ui.rs:3:13: warning[ui/chain-of]: subject `button()`, steps method:label["Open"] method:on_press[open], outermost `button().label("Open").on_press(open)`
+src/ui.rs:3:36: warning[ui/press-needs-key]: `on_press` without `key` in this chain
+src/ui.rs:4:28: warning[ui/press-needs-key]: `on_press` without `key` in this chain
+src/ui.rs:5:31: warning[ui/press-needs-key]: `on_press` without `key` in this chain
+src/ui.rs:8:30: warning[ui/press-needs-key]: `on_press` without `key` in this chain
+src/ui.rs:9:13: warning[ui/chain-of]: parenthesised step: true
+src/ui.rs:9:14: warning[ui/chain-of]: subject `button()`, steps method:label["x"] method:on_press[go] method:key[2], outermost `(button().label("x")).on_press(go).key(2)`
+9 problems (2 errors, 7 warnings)
+host process: exited

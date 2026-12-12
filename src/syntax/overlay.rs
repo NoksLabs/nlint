@@ -12,8 +12,15 @@
 //! tokens (`>` `>`), and in `x.0.1` the two `NAME_REF` nodes both cover the single `0.1` token.
 //!
 //! Recognised macros (by the last path segment, with an optional `std::`/`core::`/`alloc::`
-//! prefix): see [`MACROS`]. A call whose arguments do not parse cleanly gets no overlay.
+//! prefix): see [`MACROS`], plus the paths of [`MacroPaths`] (`"macros": {"exprArgs": [...]}` in
+//! `nlint.json`), whose arguments are parsed like `format!`'s. A call whose arguments do not
+//! parse cleanly gets no overlay.
+//!
+//! [`Overlay::merged`] splices the overlay into a copy of the main tree, each overlay root as the
+//! last child of its `MACRO_CALL`, for consumers that walk one tree (built-in rules, flows and
+//! plugin visitors).
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::build::{Sink, intersperse_trivia};
@@ -59,6 +66,57 @@ pub const MACROS: &[(&str, Shape)] = &[
     ("write", Shape::Args),
     ("writeln", Shape::Args),
 ];
+
+/// Extra macros whose arguments are ordinary expressions (parsed with [`Shape::Args`]), from
+/// `"macros": {"exprArgs": ["log::info", ...]}` in `nlint.json`.
+///
+/// A configured path `a::b::name` matches a call written with any non-empty suffix of it:
+/// `name!`, `b::name!`, `a::b::name!` (a leading `::` is ignored). Paths are not resolved, so
+/// `name!` matches whichever `name` macro is in scope.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MacroPaths {
+    paths: Vec<Vec<String>>,
+}
+
+impl MacroPaths {
+    /// Parses `a::b::name` paths. `Err` names the first invalid entry.
+    pub fn parse(paths: &[String]) -> Result<MacroPaths, String> {
+        let mut out = MacroPaths::default();
+        for p in paths {
+            let body = p.strip_prefix("::").unwrap_or(p);
+            let segments: Vec<String> = body.split("::").map(str::to_string).collect();
+            let ident = |s: &String| {
+                s.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic())
+                    && s.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
+            };
+            if !segments.iter().all(ident) {
+                return Err(format!(
+                    "`{p}` is not a macro path (write it like `log::info`, without `!`)"
+                ));
+            }
+            if !out.paths.contains(&segments) {
+                out.paths.push(segments);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty()
+    }
+
+    /// Whether a call whose path has the identifiers `call` is one of these macros.
+    fn matches(&self, call: &[&str]) -> bool {
+        !call.is_empty()
+            && self.paths.iter().any(|p| {
+                p.len() >= call.len()
+                    && p[p.len() - call.len()..]
+                        .iter()
+                        .zip(call)
+                        .all(|(a, b)| a == b)
+            })
+    }
+}
 
 /// Where an overlaid macro call is: in the main tree, or (for a call nested in another
 /// overlaid call's arguments, such as the `vec!` in `assert_eq!(v, vec![1])`) in the overlay.
@@ -147,6 +205,86 @@ impl Overlay {
         self.macros.iter().find(|m| m.call == call).map(|m| m.root)
     }
 
+    /// A copy of `main` with the overlay spliced in: each overlay root becomes the last child of
+    /// its `MACRO_CALL`, in pre-order, so that one walk visits the parsed macro arguments too.
+    /// Token columns are shared with `main`, so node spans are real source spans. The macro's
+    /// `TOKEN_TREE` and the overlay root cover the same tokens. `None` when there is no overlay.
+    pub fn merged(&self, main: &Tree) -> Option<Tree> {
+        if self.macros.is_empty() || main.node_kind.is_empty() {
+            return None;
+        }
+        let roots: BTreeMap<CallSite, NodeId> =
+            self.macros.iter().map(|m| (m.call, m.root)).collect();
+        let n = main.node_kind.len() + self.node_kind.len();
+        let mut out = Tree {
+            source: main.source.clone(),
+            tok_kind: main.tok_kind.clone(),
+            tok_start: main.tok_start.clone(),
+            node_kind: Vec::with_capacity(n),
+            node_parent: Vec::with_capacity(n),
+            node_first_tok: Vec::with_capacity(n),
+            node_last_tok: Vec::with_capacity(n),
+            node_subtree_end: Vec::with_capacity(n),
+        };
+        enum Item {
+            /// A node of the main tree (`true`) or of the overlay, and its new parent.
+            Enter(bool, NodeId, u32),
+            /// Closes the subtree of a new node.
+            Exit(u32),
+        }
+        // An explicit stack: deeply nested input must not overflow the call stack.
+        let mut stack = vec![Item::Enter(true, NodeId::ROOT, NO_PARENT)];
+        let mut kids = Vec::new();
+        while let Some(item) = stack.pop() {
+            let (in_main, node, parent) = match item {
+                Item::Exit(id) => {
+                    out.node_subtree_end[id as usize] = out.node_kind.len() as u32;
+                    continue;
+                }
+                Item::Enter(m, node, parent) => (m, node, parent),
+            };
+            let i = node.0 as usize;
+            let id = out.node_kind.len() as u32;
+            let (kind, first, last, site) = if in_main {
+                let k = main.node_kind[i];
+                (
+                    k,
+                    main.node_first_tok[i],
+                    main.node_last_tok[i],
+                    CallSite::Main(node),
+                )
+            } else {
+                let k = self.node_kind[i];
+                (
+                    k,
+                    self.node_first_tok[i],
+                    self.node_last_tok[i],
+                    CallSite::Overlay(node),
+                )
+            };
+            out.node_kind.push(kind);
+            out.node_parent.push(parent);
+            out.node_first_tok.push(first);
+            out.node_last_tok.push(last);
+            out.node_subtree_end.push(id + 1);
+            stack.push(Item::Exit(id));
+            // Pushed before the children, so it is visited after them: the last child.
+            if kind == SyntaxKind::MACRO_CALL as u16
+                && let Some(&root) = roots.get(&site)
+            {
+                stack.push(Item::Enter(false, root, id));
+            }
+            kids.clear();
+            if in_main {
+                kids.extend(main.child_nodes(node));
+            } else {
+                kids.extend(self.child_nodes(node));
+            }
+            stack.extend(kids.iter().rev().map(|&c| Item::Enter(in_main, c, id)));
+        }
+        Some(out)
+    }
+
     /// The macro name of an overlaid call (the last path segment).
     pub fn macro_name<'a>(&self, main: &'a Tree, args: &MacroArgs) -> &'a str {
         let path = match args.call {
@@ -176,8 +314,28 @@ fn macro_name(tree: &Tree, path: Range<u32>) -> Option<&str> {
     }
 }
 
-/// Builds the overlay for every recognised macro call in `tree`.
-pub(crate) fn build(tree: &Tree, lexed: &Lexed, edition: Edition) -> Overlay {
+/// The identifiers of a `MACRO_CALL`'s path, in order (`::` and keywords skipped).
+fn path_idents(tree: &Tree, path: Range<u32>) -> Vec<&str> {
+    path.filter(|&t| tree.token_kind(t) == SyntaxKind::IDENT)
+        .map(|t| tree.token_text(t))
+        .collect()
+}
+
+/// The argument shape of the macro whose path tokens are `path`, if it gets an overlay.
+fn shape_of(tree: &Tree, path: Range<u32>, extra: &MacroPaths) -> Option<Shape> {
+    if let Some(name) = macro_name(tree, path.clone())
+        && let Some(&(_, shape)) = MACROS.iter().find(|(n, _)| *n == name)
+    {
+        return Some(shape);
+    }
+    extra
+        .matches(&path_idents(tree, path))
+        .then_some(Shape::Args)
+}
+
+/// Builds the overlay for every recognised macro call in `tree`, with `extra` macros on top of
+/// [`MACROS`].
+pub(crate) fn build(tree: &Tree, lexed: &Lexed, edition: Edition, extra: &MacroPaths) -> Overlay {
     let mut overlay = Overlay::default();
     for (i, &k) in tree.node_kind.iter().enumerate() {
         if k != SyntaxKind::MACRO_CALL as u16 {
@@ -193,7 +351,7 @@ pub(crate) fn build(tree: &Tree, lexed: &Lexed, edition: Edition) -> Overlay {
         let (Some(path), Some(tt)) = (path, tt) else {
             continue;
         };
-        let Some(root) = overlay_call(&mut overlay, tree, lexed, edition, path, tt) else {
+        let Some(root) = overlay_call(&mut overlay, tree, lexed, edition, extra, path, tt) else {
             continue;
         };
         overlay.macros.push(MacroArgs {
@@ -219,7 +377,7 @@ pub(crate) fn build(tree: &Tree, lexed: &Lexed, edition: Edition) -> Overlay {
             else {
                 continue;
             };
-            if let Some(root) = overlay_call(&mut overlay, tree, lexed, edition, path, tt) {
+            if let Some(root) = overlay_call(&mut overlay, tree, lexed, edition, extra, path, tt) {
                 overlay.macros.push(MacroArgs {
                     call: CallSite::Overlay(node),
                     root,
@@ -232,17 +390,17 @@ pub(crate) fn build(tree: &Tree, lexed: &Lexed, edition: Edition) -> Overlay {
 
 /// Parses the token tree `tt` (main-tree token indices) of a call whose path tokens are `path`.
 /// Appends the nodes to `overlay` and returns the root, or `None` (leaving `overlay` unchanged)
-/// if the macro is not in [`MACROS`] or its arguments do not parse cleanly.
+/// if the macro is neither in [`MACROS`] nor in `extra`, or its arguments do not parse cleanly.
 fn overlay_call(
     overlay: &mut Overlay,
     tree: &Tree,
     lexed: &Lexed,
     edition: Edition,
+    extra: &MacroPaths,
     path: Range<u32>,
     tt: Range<u32>,
 ) -> Option<NodeId> {
-    let name = macro_name(tree, path)?;
-    let &(_, shape) = MACROS.iter().find(|(n, _)| *n == name)?;
+    let shape = shape_of(tree, path, extra)?;
     if tt.is_empty() {
         return None;
     }

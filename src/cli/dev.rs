@@ -200,11 +200,12 @@ fn render_directives(src: &str) -> String {
         out.push('\n');
     }
     let lint = |text: &str| {
-        let tree = syntax_api::parse(text, syntax_api::Edition::LATEST);
-        let comments = engine::comment_spans(&tree);
-        engine::finish(text, &comments, hits(text), &registry, &settings)
+        let parse = syntax_api::parse_full(text, syntax_api::Edition::LATEST);
+        let comments = engine::comment_spans(&parse.tree);
+        let diags = engine::finish(text, &comments, hits(text), &registry, &settings);
+        (diags, parse.errors.len())
     };
-    let diags = lint(src);
+    let (diags, _) = lint(src);
     out.push_str("report:\n");
     let report = [FileReport {
         path: "input.rs",

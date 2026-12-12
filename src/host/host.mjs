@@ -7,7 +7,7 @@
 // `ctx.types` synchronous without a blocking read of stdin.
 //
 // Requests from nlint: `init`, `configure`, `lintFile`, `shutdown`.
-// Requests to nlint: `types/typeOf`, `types/implements`, `file/tree`.
+// Requests to nlint: `types/typeOf`, `types/implements`, `types/definition`, `file/tree`.
 
 import {
   MessageChannel,
@@ -150,6 +150,10 @@ async function worker() {
   /** Kind value -> PascalCase name, and back. */
   let kindNames = [];
   const kindIds = new Map();
+  /** Token kinds skipped before a node's first significant token, and the comments among them. */
+  const COMMENTS = new Set(["Comment", "OuterDocComment", "InnerDocComment"]);
+  const isComment = (k) => COMMENTS.has(kindNames[k]);
+  const isTrivia = (k) => kindNames[k] === "Whitespace" || isComment(k);
 
   const handlers = {
     async init(params) {
@@ -221,6 +225,10 @@ async function worker() {
     let tree = params.tree ? decodeTree(params.tree) : null;
     const getTree = () => (tree ??= decodeTree(ask("file/tree", {})));
 
+    // Flows, built on first use: { list, byStep: step node id -> flow, byRoot: root id -> flow }.
+    let flowIndex = null;
+    const getFlows = () => (flowIndex ??= indexFlows(getTree(), params.flows ?? []));
+
     const diagnostics = [];
     const errors = [];
     const timings = {};
@@ -234,7 +242,7 @@ async function worker() {
       if (!entry) continue;
       const started = performance.now();
       const state = { name, entry, current: null, failed: false };
-      const ctx = makeContext(state, source, getTree, params, diagnostics, recorded);
+      const ctx = makeContext(state, source, getTree, getFlows, params, diagnostics, recorded);
       try {
         const visitor = entry.rule.create(ctx) ?? {};
         state.visitor = visitor;
@@ -248,12 +256,22 @@ async function worker() {
 
     if (active.length > 0 && usesNodes) {
       const t = getTree();
-      // kind -> [[state, fn]] for enter and exit.
+      // kind -> [[state, fn]] for enter and exit; `Flow` visitors separately.
       const enter = new Map();
       const exit = new Map();
+      const onFlow = [];
       for (const state of active) {
         for (const [key, fn] of Object.entries(state.visitor)) {
           if (typeof fn !== "function") continue;
+          if (key === "Flow") {
+            if (!state.entry.rule.meta?.needs?.flows) {
+              errors.push(ruleError(state, new Error("the Flow visitor needs `meta.needs.flows: true`")));
+              state.failed = true;
+              continue;
+            }
+            onFlow.push([state, fn]);
+            continue;
+          }
           const isExit = key.endsWith(":exit");
           const kindName = isExit ? key.slice(0, -5) : key;
           const kind = kindIds.get(kindName);
@@ -267,14 +285,14 @@ async function worker() {
           map.get(kind).push([state, fn]);
         }
       }
-      const call = (list, id) => {
+      const call = (list, id, arg) => {
         for (const [state, fn] of list) {
           if (state.failed) continue;
           const started = performance.now();
           const node = t.node(id);
           state.current = node;
           try {
-            fn(node);
+            fn(arg ?? node);
           } catch (e) {
             state.failed = true;
             errors.push(ruleError(state, e));
@@ -292,6 +310,10 @@ async function worker() {
         }
         const k = t.kind[id];
         if (enter.has(k)) call(enter.get(k), id);
+        if (onFlow.length > 0) {
+          const flow = getFlows().byRoot.get(id);
+          if (flow) call(onFlow, id, flow);
+        }
         if (exit.has(k)) open.push(id);
       }
       while (open.length) {
@@ -336,12 +358,37 @@ async function worker() {
       lastTok: u32(w.lastTok),
       subtreeEnd: u32(w.subtreeEnd),
       tokStart: u32(w.tokStart),
+      tokKind: w.tokKind ? u16(w.tokKind) : new Uint16Array(0),
       sourceLen: w.sourceLen,
       cache: [],
       byKind: null,
     };
     t.node = (id) => (t.cache[id] ??= new SyntaxNode(t, id));
     return t;
+  }
+
+  /** Flow objects over tree `t` from the wire form (see `src/host/mod.rs`). */
+  function indexFlows(t, wire) {
+    const byStep = new Map();
+    const byRoot = new Map();
+    const list = wire.map((f) => {
+      const flow = {
+        node: t.node(f.root),
+        subject: t.node(f.subject),
+        steps: f.steps.map((s) => ({
+          kind: s.kind,
+          name: s.name,
+          callee: s.callee,
+          node: t.node(s.node),
+          args: s.args.map((a) => t.node(a)),
+          span: { start: s.start, end: s.end },
+        })),
+      };
+      for (const s of f.steps) byStep.set(s.node, flow);
+      byRoot.set(f.root, flow);
+      return flow;
+    });
+    return { list, byStep, byRoot };
   }
 
   class SyntaxNode {
@@ -361,7 +408,7 @@ async function worker() {
     }
   }
 
-  function makeContext(state, source, getTree, params, diagnostics, recorded) {
+  function makeContext(state, source, getTree, getFlows, params, diagnostics, recorded) {
     const entry = state.entry;
     const meta = entry.rule.meta ?? {};
     const spanOf = (target) => {
@@ -400,11 +447,37 @@ async function worker() {
     const needsTypes = () => {
       if (!meta.needs?.types) throw new Error("ctx.types needs `meta.needs.types: true`");
     };
+    const kindId = (kindName) => {
+      const k = kindIds.get(kindName);
+      if (k === undefined) throw new Error(`unknown node kind \`${kindName}\``);
+      return k;
+    };
+    const asNode = (node) => {
+      if (!(node instanceof SyntaxNode)) throw new TypeError("expected a syntax node");
+      return node;
+    };
+    const parentOf = (t, node) => {
+      const p = t.parent[node.id];
+      return p === 0xffffffff ? null : t.node(p);
+    };
+    const childrenOf = (t, node) => {
+      const out = [];
+      for (let c = node.id + 1; c < t.subtreeEnd[node.id]; c = t.subtreeEnd[c]) out.push(t.node(c));
+      return out;
+    };
+    const tokenAt = (t, i) => {
+      const start = t.tokStart[i];
+      const end = i + 1 < t.tokStart.length ? t.tokStart[i + 1] : t.sourceLen;
+      const kind = kindNames[t.tokKind[i]] ?? `Kind${t.tokKind[i]}`;
+      return { kind, text: source.toString("utf8", start, end), start, end };
+    };
+    const textOf = (node) => source.toString("utf8", node.start, node.end);
     return {
       id: state.name,
       path: params.path,
       get options() {
-        return entry.options;
+        const own = params.options;
+        return own && Object.hasOwn(own, state.name) ? own[state.name] : entry.options;
       },
       get source() {
         return params.source;
@@ -414,20 +487,98 @@ async function worker() {
         return source.toString("utf8", s.start, s.end);
       },
       parent(node) {
-        const t = tree();
-        const p = t.parent[node.id];
-        return p === 0xffffffff ? null : t.node(p);
+        return parentOf(tree(), asNode(node));
       },
       children(node) {
+        return childrenOf(tree(), asNode(node));
+      },
+      ancestors(node) {
         const t = tree();
         const out = [];
-        for (let c = node.id + 1; c < t.subtreeEnd[node.id]; c = t.subtreeEnd[c]) out.push(t.node(c));
+        for (let p = parentOf(t, asNode(node)); p; p = parentOf(t, p)) out.push(p);
         return out;
+      },
+      closest(node, kindName) {
+        const t = tree();
+        const k = kindId(kindName);
+        for (let n = asNode(node); n; n = parentOf(t, n)) if (t.kind[n.id] === k) return n;
+        return null;
+      },
+      tokens(node) {
+        const t = tree();
+        asNode(node);
+        const out = [];
+        for (let i = t.firstTok[node.id]; i <= t.lastTok[node.id] && i < t.tokStart.length; i++) {
+          out.push(tokenAt(t, i));
+        }
+        return out;
+      },
+      comments(node) {
+        // Comments directly before the node's first significant token: those the tree puts
+        // inside the node (leading comments of items) and those before it, with only
+        // whitespace and comments in between.
+        const t = tree();
+        asNode(node);
+        const first = t.firstTok[node.id];
+        const last = t.lastTok[node.id];
+        let sig = first;
+        while (sig <= last && sig < t.tokStart.length && isTrivia(t.tokKind[sig])) sig++;
+        let from = sig;
+        while (from > 0 && isTrivia(t.tokKind[from - 1])) from--;
+        // Comments on the line of the token before (`x(); // note`) trail that token.
+        if (from > 0) {
+          const newline = (i) =>
+            kindNames[t.tokKind[i]] === "Whitespace" && tokenAt(t, i).text.includes("\n");
+          let nl = from;
+          while (nl < sig && !newline(nl)) nl++;
+          if (nl < sig) from = nl;
+        }
+        const out = [];
+        for (let i = from; i < sig; i++) if (isComment(t.tokKind[i])) out.push(tokenAt(t, i));
+        return out;
+      },
+      call(node) {
+        const t = tree();
+        asNode(node);
+        const kids = childrenOf(t, node);
+        const argList = kids.find((c) => c.kind === "ArgList");
+        const args = argList ? childrenOf(t, argList) : [];
+        if (node.kind === "MethodCallExpr") {
+          const nameRef = kids.find((c) => c.kind === "NameRef");
+          if (!nameRef || !kids[0]) return null;
+          return { receiver: kids[0], callee: nameRef, name: textOf(nameRef), args };
+        }
+        if (node.kind === "CallExpr") {
+          const callee = kids[0];
+          if (!callee) return null;
+          let name = null;
+          if (callee.kind === "PathExpr") {
+            const path = childrenOf(t, callee).find((c) => c.kind === "Path");
+            const segment = path && childrenOf(t, path).findLast((c) => c.kind === "PathSegment");
+            const nameRef = segment && childrenOf(t, segment).find((c) => c.kind === "NameRef");
+            if (nameRef) name = textOf(nameRef);
+          }
+          return { receiver: null, callee, name, args };
+        }
+        return null;
+      },
+      flow(node) {
+        if (!meta.needs?.flows) throw new Error("ctx.flow needs `meta.needs.flows: true`");
+        asNode(node);
+        const flows = getFlows();
+        // Parentheses around a step belong to its flow too.
+        const t = tree();
+        let n = node;
+        while (n.kind === "ParenExpr") {
+          const inner = childrenOf(t, n).find((c) => c.kind !== "Attr");
+          if (!inner) break;
+          n = inner;
+        }
+        return flows.byStep.get(n.id) ?? null;
       },
       ofKind(kindName) {
         const t = tree();
-        const k = kindIds.get(kindName);
-        if (k === undefined) throw new Error(`unknown node kind \`${kindName}\``);
+        const k = kindId(kindName);
         const out = [];
         for (let i = 0; i < t.kind.length; i++) if (t.kind[i] === k) out.push(t.node(i));
         return out;
@@ -457,6 +608,15 @@ async function worker() {
             return null;
           }
           return ask("types/typeOf", { span });
+        },
+        definition(target) {
+          needsTypes();
+          const span = spanOf(target);
+          if (recorded) {
+            recorded.push({ method: "types/definition", span });
+            return null;
+          }
+          return ask("types/definition", { span });
         },
         implements(target, trait) {
           needsTypes();

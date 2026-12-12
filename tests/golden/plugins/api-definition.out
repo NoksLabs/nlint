@@ -1,0 +1,11 @@
+rules:
+  handles/dropped-task group=correctness fixable=- types=true default=off
+report:
+src/lib.rs:2:5: warning[handles/dropped-task]: the task from `spawn` is dropped (fake::spawn in src/lib.rs); await, detach or store it
+src/lib.rs:5:5: warning[handles/dropped-task]: the task from `spawn` is dropped (fake::spawn in src/lib.rs); await, detach or store it
+2 problems (0 errors, 2 warnings)
+types:
+  src/lib.rs: prefetch [typeDefinition 22..43, typeDefinition 123..141]
+  src/lib.rs: typeDefinition 22..43 -> fake::spawn at src/lib.rs:22..43
+  src/lib.rs: typeDefinition 123..141 -> fake::spawn at src/lib.rs:123..141
+host process: exited

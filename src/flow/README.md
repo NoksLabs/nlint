@@ -63,7 +63,8 @@ These end a flow; where they hold a value they are the subject.
   (`Some(x)`, `Ok::<_, E>(x)`, `Wrapper(x)`, `Shape::Circle(x)`).
 - Calls whose callee is not a path: **curried** calls `make()(x)`, closures called in place `(|v| v)(x)`, field
   calls `(self.f)(x)`.
-- **Macro calls** (`vec![x]`, `format!(..)`), and nothing inside a macro's arguments is looked into.
+- **Macro calls** (`vec![x]`, `format!(..)`). Their arguments are searched only for the macros nlint parses
+  (the std list and `macros.exprArgs`), when flows are built over the merged tree.
 - **Field access** (`x.field`), indexing (`x[0]`), prefix operators (`&x`, `*x`, `-x`, `!x`), casts (`x as T`),
   binary and range expressions, struct and tuple literals, blocks, `if`, `match`, loops, `return`, `break`.
 - **Closures** are arguments, never steps.
@@ -80,8 +81,9 @@ Record new ones here.
 - **The first argument is always the input** of a path or free call. Data-last functions and functions whose
   first argument is not "the value" (`max(a, b)`, `std::mem::replace(dest, src)`) are still decomposed that way.
 - **Upper-case is a heuristic.** A function named in upper case is missed; a lower-case tuple struct is a step.
-- **Macro arguments** are not searched, even for the std macros in the macro overlay (`assert!`, `vec!`,
-  `format!`...). Flows could be built over the overlay tree later.
+- **Macro arguments** are searched only in the merged tree (`Overlay::merged`), which the engine's node rules
+  and the plugin host use; `nlint dev flow` still shows the main tree only. Other macros' arguments are token
+  trees and hold no flows.
 - **Prefix operators break a flow.** In `Vec::len(&x.clone())` the subject is `&x.clone()` and `x.clone()` is a
   separate flow; `&`, `&mut` and `*` are not looked through.
 - A step does not record turbofish type arguments separately; they are part of `callee` (and of the method

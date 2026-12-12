@@ -10,7 +10,10 @@
 //! - Readiness: the first `serverStatus` with `quiescent: true`, waited for up to a timeout.
 //!   No request is sent before that, so no early `null` is ever taken as an answer.
 //!   `health: "error"` means degraded.
-//! - Queries: `TypeOf` is a hover over a range; `Definition` and `Implementations` are the
+//! - Queries: `TypeOf` is a hover over a range; `TypeDefinition` is the first "go to type"
+//!   hover action of the same hover (rust-analyzer's `HoverAction::GoToType`, whose tooltip is
+//!   the type's module path and name), so both come from one request; `Definition` and
+//!   `Implementations` are the
 //!   standard requests; `Implements` asks `rust-analyzer/evaluatePredicate` for
 //!   `<TypeOf>: <trait path>` at the start of the span. Requests are pipelined, retried up
 //!   to three times on content-modified or cancelled errors, and cached per run by
@@ -336,7 +339,18 @@ impl Server {
                     ),
                     (
                         "experimental",
-                        Value::object([("serverStatusNotification", true.into())]),
+                        Value::object([
+                            ("serverStatusNotification", true.into()),
+                            // Hover actions carry the type's definition and path.
+                            ("hoverActions", true.into()),
+                            (
+                                "commands",
+                                Value::object([(
+                                    "commands",
+                                    Value::Array(vec!["rust-analyzer.gotoLocation".into()]),
+                                )]),
+                            ),
+                        ]),
                     ),
                 ]),
             ),
@@ -565,11 +579,14 @@ impl Server {
         };
         let doc = Value::object([("uri", Value::from(path_to_uri(path)))]);
         let span = match &key.2 {
-            Query::TypeOf(s) | Query::Definition(s) | Query::Implementations(s) => *s,
+            Query::TypeOf(s)
+            | Query::TypeDefinition(s)
+            | Query::Definition(s)
+            | Query::Implementations(s) => *s,
             Query::Implements { span, .. } => *span,
         };
         let (method, params) = match &key.2 {
-            Query::TypeOf(_) => (
+            Query::TypeOf(_) | Query::TypeDefinition(_) => (
                 "textDocument/hover",
                 Value::object([
                     ("textDocument", doc),
@@ -665,7 +682,18 @@ impl Server {
                 Answer::Unknown
             }
             Ok(v) => match &p.key.2 {
-                Query::TypeOf(_) => hover_type(&v).map_or(Answer::Unknown, Answer::Type),
+                // One hover answers both: keep the other answer too.
+                Query::TypeOf(s) | Query::TypeDefinition(s) => {
+                    let ty = hover_type(&v).map_or(Answer::Unknown, Answer::Type);
+                    let def = self.type_definition(&v).unwrap_or(Answer::Unknown);
+                    let (path, hash) = (p.key.0.clone(), p.key.1);
+                    let (this, other) = match &p.key.2 {
+                        Query::TypeOf(_) => (ty, (Query::TypeDefinition(*s), def)),
+                        _ => (def, (Query::TypeOf(*s), ty)),
+                    };
+                    self.cache.entry((path, hash, other.0)).or_insert(other.1);
+                    this
+                }
                 Query::Definition(_) | Query::Implementations(_) => {
                     Answer::Locations(self.locations(&v))
                 }
@@ -678,6 +706,30 @@ impl Server {
             },
         };
         self.cache.insert(p.key, answer);
+    }
+
+    /// The first `rust-analyzer.gotoLocation` command of a hover's actions: the outermost
+    /// named type. Its tooltip is the path (`alloc::vec::Vec`); the title (the bare name) is
+    /// used when there is none.
+    fn type_definition(&mut self, hover: &Value) -> Option<Answer> {
+        let command = hover
+            .get("actions")?
+            .as_array()?
+            .iter()
+            .filter_map(|group| group.get("commands")?.as_array())
+            .flatten()
+            .find(|c| {
+                c.get("command").and_then(Value::as_str) == Some("rust-analyzer.gotoLocation")
+            })?;
+        let path = command
+            .get("tooltip")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+            .or_else(|| command.get("title").and_then(Value::as_str))?
+            .to_string();
+        let target = command.get("arguments")?.as_array()?.first()?;
+        let location = self.locations(target).into_iter().next()?;
+        Some(Answer::TypeDefinition { path, location })
     }
 
     /// Converts `Location | Location[] | LocationLink[] | null` into byte spans.

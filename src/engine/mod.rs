@@ -2,8 +2,11 @@
 //!
 //! [`lint`] runs every enabled rule over a parsed file, dispatching each rule only to the node
 //! kinds it declares (`NodeIndex::of_kind`, skipping rules whose kinds are absent, as oxc does),
-//! then applies directives and adds the built-in reports. [`lint_and_fix`] repeats that with
-//! the fixer for up to [`fixer::MAX_PASSES`] passes.
+//! then applies directives and adds the built-in reports. Node rules walk the main tree with the
+//! macro overlay spliced in ([`crate::syntax::Overlay::merged`]), so they see inside
+//! `assert!`, `println!`, `vec!` and the configured macros. [`lint_and_fix`] repeats that with
+//! the fixer for up to [`fixer::MAX_PASSES`] passes, and drops a pass whose fixes add syntax
+//! errors.
 
 pub mod directives;
 pub mod fixer;
@@ -141,10 +144,15 @@ impl LineIndex {
     }
 }
 
-/// Rule severities for one file: explicit settings over each rule's default.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Rule settings for one file: explicit severities over each rule's default, rule options
+/// (top level, then matching overrides) and the configured macros.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     pub severities: HashMap<String, Severity>,
+    /// Options by rule name, from `["warn", options]` settings.
+    pub options: HashMap<String, crate::json::Value>,
+    /// `macros.exprArgs` from `nlint.json`: overlaid like the std macros.
+    pub macros: std::sync::Arc<crate::syntax::MacroPaths>,
 }
 
 impl Settings {
@@ -168,12 +176,13 @@ pub fn lint(
     registry: &Registry,
     settings: &Settings,
 ) -> Vec<Reported> {
-    let parse = syntax_api::parse_full(source, edition);
+    let parse = syntax_api::parse_with(source, edition, &settings.macros);
     lint_tree(&parse, registry, settings, |_, _| Vec::new())
 }
 
 /// [`lint`] over a parsed file, adding the diagnostics of `extra` (plugin rules) before
-/// directives are applied. Pattern rules also match in `parse.overlay` (macro arguments).
+/// directives are applied. Pattern rules also match in `parse.overlay` (macro arguments); node
+/// rules and `extra` get the main tree with the overlay spliced in, and its index.
 pub fn lint_tree(
     parse: &syntax_api::Parse,
     registry: &Registry,
@@ -182,6 +191,12 @@ pub fn lint_tree(
 ) -> Vec<Reported> {
     let tree = &parse.tree;
     let (source, index) = (tree.source.as_str(), syntax_api::index(tree));
+    let merged = parse.overlay.merged(tree);
+    let merged_index = merged.as_ref().map(syntax_api::index);
+    let (all, all_index) = match (&merged, &merged_index) {
+        (Some(t), Some(i)) => (t, i),
+        _ => (tree, &index),
+    };
     let mut raw = Vec::new();
     for rule in &registry.rules {
         let check = match rule.check {
@@ -197,16 +212,16 @@ pub fn lint_tree(
             _ => continue,
         };
         let severity = settings.severity(registry, &rule.meta.name);
-        if severity == Severity::Off || !rule.meta.kinds.iter().any(|&k| index.is_present(k)) {
+        if severity == Severity::Off || !rule.meta.kinds.iter().any(|&k| all_index.is_present(k)) {
             continue;
         }
         let ctx = rules::Ctx {
-            tree,
+            tree: all,
             rule: &rule.meta.name,
         };
         let mut out = Vec::new();
         for &kind in &rule.meta.kinds {
-            for &node in index.of_kind(kind) {
+            for &node in all_index.of_kind(kind) {
                 check(&ctx, node, &mut out);
             }
         }
@@ -216,7 +231,7 @@ pub fn lint_tree(
             (d, severity)
         }));
     }
-    raw.extend(extra(tree, &index));
+    raw.extend(extra(all, all_index));
     let comments = comment_spans(tree);
     finish(source, &comments, raw, registry, settings)
 }
@@ -258,6 +273,9 @@ pub struct Fixed {
     pub fixes_applied: usize,
     /// Diagnostics of the final text.
     pub diagnostics: Vec<Reported>,
+    /// Why a fix pass was dropped: its fixes added syntax errors. The text is the one before
+    /// that pass.
+    pub rejected: Option<String>,
 }
 
 /// Lints, applies safe fixes, and re-lints, up to [`fixer::MAX_PASSES`] fix passes.
@@ -267,15 +285,22 @@ pub fn lint_and_fix(
     registry: &Registry,
     settings: &Settings,
 ) -> Fixed {
-    fix_loop(source, |text| lint(text, edition, registry, settings))
+    fix_loop(source, |text| {
+        let parse = syntax_api::parse_with(text, edition, &settings.macros);
+        let diags = lint_tree(&parse, registry, settings, |_, _| Vec::new());
+        (diags, parse.errors.len())
+    })
 }
 
-/// The fix loop over any lint function: lint, apply the safe fixes that do not conflict,
-/// repeat while something changed, at most [`fixer::MAX_PASSES`] times.
-pub fn fix_loop(source: &str, mut lint: impl FnMut(&str) -> Vec<Reported>) -> Fixed {
+/// The fix loop over any lint function, which returns the diagnostics and the number of syntax
+/// errors of a text: lint, apply the safe fixes that do not conflict, repeat while something
+/// changed, at most [`fixer::MAX_PASSES`] times. A pass whose result has more syntax errors
+/// than its input is dropped, and the loop stops there ([`Fixed::rejected`] says why).
+pub fn fix_loop(source: &str, mut lint: impl FnMut(&str) -> (Vec<Reported>, usize)) -> Fixed {
     let mut text = source.to_string();
     let mut total = 0;
-    let mut diagnostics = lint(&text);
+    let (mut diagnostics, mut errors) = lint(&text);
+    let mut rejected = None;
     for _ in 0..fixer::MAX_PASSES {
         let fixes: Vec<&Fix> = diagnostics
             .iter()
@@ -284,17 +309,47 @@ pub fn fix_loop(source: &str, mut lint: impl FnMut(&str) -> Vec<Reported>) -> Fi
         if fixes.is_empty() {
             break;
         }
-        let (next, applied) = fixer::apply(&text, &fixes);
-        if applied == 0 || next == text {
+        let (next, taken) = fixer::apply_tracked(&text, &fixes);
+        if taken.is_empty() || next == text {
             break;
         }
-        total += applied;
+        let (next_diagnostics, next_errors) = lint(&next);
+        if next_errors > errors {
+            let mut rules: Vec<&str> = Vec::new();
+            for &i in &taken {
+                let fix = fixes[i];
+                if let Some((d, _)) = diagnostics
+                    .iter()
+                    .find(|(d, _)| d.fix.as_ref() == Some(fix))
+                    && !rules.contains(&d.rule.as_str())
+                {
+                    rules.push(&d.rule);
+                }
+            }
+            let added = next_errors - errors;
+            rejected = Some(format!(
+                "{} fix{} from {} {} not applied: the result has {added} more syntax error{}",
+                taken.len(),
+                if taken.len() == 1 { "" } else { "es" },
+                rules
+                    .iter()
+                    .map(|r| format!("`{r}`"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                if taken.len() == 1 { "was" } else { "were" },
+                if added == 1 { "" } else { "s" },
+            ));
+            break;
+        }
+        total += taken.len();
         text = next;
-        diagnostics = lint(&text);
+        diagnostics = next_diagnostics;
+        errors = next_errors;
     }
     Fixed {
         source: text,
         fixes_applied: total,
         diagnostics,
+        rejected,
     }
 }

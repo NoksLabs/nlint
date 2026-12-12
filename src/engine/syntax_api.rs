@@ -1,7 +1,8 @@
 //! The engine's only view of `crate::syntax`: `parse`, `index` and the kind constants it needs.
 //!
-//! Trees come from the real parser (rust-analyzer's grammar and kind names). The engine sees the
-//! main tree only; the macro overlay is not used by the built-in rules yet.
+//! Trees come from the real parser (rust-analyzer's grammar and kind names). Pattern rules match
+//! the main tree and the macro overlay; node rules and plugins walk the merged tree
+//! ([`crate::syntax::Overlay::merged`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -42,6 +43,11 @@ pub fn parse(source: &str, edition: Edition) -> Tree {
 /// Parses `source` keeping the macro overlay (pattern rules match inside macro arguments).
 pub fn parse_full(source: &str, edition: Edition) -> Parse {
     crate::syntax::parse(source, edition)
+}
+
+/// [`parse_full`] with the configured `exprArgs` macros overlaid too.
+pub fn parse_with(source: &str, edition: Edition, macros: &crate::syntax::MacroPaths) -> Parse {
+    crate::syntax::parse_with(source, edition, macros)
 }
 
 /// A [`Parse`] for a tree built some other way: no syntax errors and an empty overlay.

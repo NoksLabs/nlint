@@ -28,7 +28,7 @@ pub use rule::{PatternRule, Relation, RuleObj, StopBy};
 
 use crate::engine::{Diagnostic, Span};
 use crate::syntax::{
-    Edition, Kind, NodeId, NodeIndex, Parse, PatternEntry, SyntaxError, SyntaxKind,
+    Edition, Kind, MacroPaths, NodeId, NodeIndex, Parse, PatternEntry, SyntaxError, SyntaxKind,
 };
 
 /// A metavariable in a pattern.
@@ -66,13 +66,19 @@ pub struct PatternError {
 impl Pattern {
     /// Compiles `text`. The pattern is parsed with the latest edition.
     pub fn compile(text: &str) -> Result<Pattern, PatternError> {
+        Pattern::compile_with(text, &MacroPaths::default())
+    }
+
+    /// [`Pattern::compile`] with `macros` overlaid as in the files it is matched against, so
+    /// that `log::info!($X)` compares parsed arguments.
+    pub fn compile_with(text: &str, macros: &MacroPaths) -> Result<Pattern, PatternError> {
         if text.trim().is_empty() {
             return Err(PatternError {
                 offset: 0,
                 message: "the pattern is empty".into(),
             });
         }
-        let (parse, entry) = crate::syntax::parse_pattern(text, Edition::LATEST).map_err(
+        let (parse, entry) = crate::syntax::parse_pattern(text, Edition::LATEST, macros).map_err(
             |SyntaxError { offset, message }| {
                 let mut message =
                     format!("not a Rust expression, statement, item or type: {message}");

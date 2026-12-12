@@ -1,0 +1,4 @@
+{
+  "patterns": [{ "id": "local/x", "pattern": "log::info!($X)" }],
+  "macros": { "exprArgs": ["::log::info", "log::info"] }
+}

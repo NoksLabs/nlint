@@ -6,6 +6,8 @@ A lightweight, type-aware linter for Rust.
 
 - Its own lossless Rust parser, so syntax rules need nothing but the binary.
 - Pattern rules such as `$X.unwrap()` with `inside` / `has` / `not`, in `nlint.json`.
+- Rules look inside the arguments of `assert!`, `println!`, `vec!` and similar std macros, and of the macros you
+  list under `"macros": { "exprArgs": [...] }` in `nlint.json`.
 - Custom rules for Rust written in TypeScript, with the same API shape as oxlint's JS plugins (needs Node
   24.24.0+ only when a config uses plugins). See [docs/plugins.md](docs/plugins.md).
 - Type-aware rules backed by `rust-analyzer` when it is installed, skipped with a note when it is not.

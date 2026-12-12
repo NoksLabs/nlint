@@ -13,6 +13,9 @@
 //!     the case sets it) and prints its output, stderr lines, exit code and rewritten files.
 //! init
 //!     Runs `nlint init` twice and prints the messages and the files it wrote.
+//! dts
+//!     Checks that the `NodeKind` and `TokenKind` unions in the embedded `nlint.d.ts` match the
+//!     kind table (`nlint dev dts --write <file>` regenerates them).
 //! versions
 //!     Checks each line of the file `versions` as `node --version` output against MIN_NODE.
 //! ```
@@ -29,7 +32,9 @@
 //!
 //! Node boundaries must fall on token boundaries of the lexer. Without a `.tree` file the real
 //! parser is used.
-//! `--types fake` answers `typeOf` with ``Fake<`text`>`` (read from the file on disk) and
+//! `--types fake` answers `typeOf` with ``Fake<`text`>`` (read from the file on disk),
+//! `typeDefinition` with `fake::<name>` at the span itself (`<name>` is the last segment of the
+//! text before its first `(`, as `spawn` in `exec::spawn(1)`) and
 //! `implements` with `holds` for traits ending in `Clone`, `Invalid` for traits ending in
 //! `Invalid` and `notProven` otherwise, logging every prefetch and query. `--types
 //! unavailable` is a backend that reports itself unavailable; the default `none` means types
@@ -132,6 +137,7 @@ fn run_case(case: &Path) -> Result<String, String> {
         Some((&"lint", rest)) => lint_case(&tmp, rest),
         Some((&cmd @ ("check" | "fix"), rest)) => check_case(case, &tmp, cmd, rest),
         Some((&"init", _)) => init_case(&tmp),
+        Some((&"dts", _)) => Ok(dts_check(super::DTS).1),
         Some((&"versions", _)) => versions_case(&tmp),
         _ => Err(format!("args: unknown command `{}`", args_text.trim())),
     };
@@ -186,6 +192,128 @@ fn stable(line: &str, dir: &Path) -> String {
         s.replace_range(i + "cannot run: ".len()..i + j + k + 1, "<os error>");
     }
     s
+}
+
+const KINDS_BEGIN: &str = "  // BEGIN GENERATED KINDS\n";
+const KINDS_END: &str = "  // END GENERATED KINDS\n";
+
+/// The generated part of `nlint.d.ts`: the `NodeKind` and `TokenKind` unions, from the kind
+/// table (PascalCase names, as sent to the host).
+pub fn kinds_block() -> String {
+    let names = kind_names();
+    let mut nodes = Vec::new();
+    let mut tokens = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        let Some(kind) = u16::try_from(i)
+            .ok()
+            .and_then(crate::syntax::SyntaxKind::from_raw)
+        else {
+            continue;
+        };
+        if kind.is_token() {
+            if !matches!(
+                kind,
+                crate::syntax::SyntaxKind::TOMBSTONE | crate::syntax::SyntaxKind::EOF
+            ) {
+                tokens.push(name.as_str());
+            }
+        } else {
+            nodes.push(name.as_str());
+        }
+    }
+    let union = |names: &[&str]| {
+        let mut out = String::new();
+        for n in names {
+            out.push_str(&format!("\n    | \"{n}\""));
+        }
+        out.push_str(";\n");
+        out
+    };
+    format!(
+        "{KINDS_BEGIN}  // Generated from the kind table by `nlint dev dts --write`; do not edit.\n  \
+         /** Node kinds: `SyntaxNode.kind`, visitor keys, `ofKind` and `closest`. */\n  \
+         export type NodeKind ={}  /** Token kinds: `Token.kind`. */\n  export type TokenKind ={}{KINDS_END}",
+        union(&nodes),
+        union(&tokens),
+    )
+}
+
+/// `dts` with its generated block replaced by [`kinds_block`], or `None` without the markers.
+fn with_kinds(dts: &str) -> Option<String> {
+    let begin = dts.find(KINDS_BEGIN)?;
+    let end = dts[begin..].find(KINDS_END)? + begin + KINDS_END.len();
+    Some(format!("{}{}{}", &dts[..begin], kinds_block(), &dts[end..]))
+}
+
+/// Whether `dts` holds the current kind unions, and a message saying so.
+fn dts_check(dts: &str) -> (bool, String) {
+    match with_kinds(dts) {
+        None => (
+            false,
+            "nlint.d.ts: the generated kinds markers are missing\n".to_string(),
+        ),
+        Some(new) if new == dts => {
+            let count = |what: &str| {
+                let block = kinds_block();
+                let start = block.find(what).unwrap_or(0);
+                let end = block[start..].find(';').map_or(block.len(), |e| start + e);
+                block[start..end].matches("\n    | ").count()
+            };
+            (
+                true,
+                format!(
+                    "nlint.d.ts: NodeKind ({} kinds) and TokenKind ({} kinds) match the kind table\n",
+                    count("NodeKind ="),
+                    count("TokenKind =")
+                ),
+            )
+        }
+        Some(_) => (
+            false,
+            "nlint.d.ts: NodeKind / TokenKind differ from the kind table; run \
+             `cargo run -- dev dts --write src/host/nlint.d.ts`\n"
+                .to_string(),
+        ),
+    }
+}
+
+/// `nlint dev dts [--write <file>]`: checks the embedded `nlint.d.ts`, or rewrites the
+/// generated block of `<file>`.
+pub fn dts(args: &[String]) -> u8 {
+    match args {
+        [] => {
+            let (ok, message) = dts_check(super::DTS);
+            print!("{message}");
+            u8::from(!ok)
+        }
+        [flag, file] if flag == "--write" => {
+            let text = match fs::read_to_string(file) {
+                Ok(t) => t.replace("\r\n", "\n"),
+                Err(e) => {
+                    eprintln!("nlint: cannot read {file}: {e}");
+                    return 2;
+                }
+            };
+            let Some(new) = with_kinds(&text) else {
+                eprintln!("nlint: {file}: the generated kinds markers are missing");
+                return 2;
+            };
+            if new == text {
+                println!("{file} is up to date");
+                return 0;
+            }
+            if let Err(e) = fs::write(file, new) {
+                eprintln!("nlint: cannot write {file}: {e}");
+                return 2;
+            }
+            println!("updated {file}");
+            0
+        }
+        _ => {
+            eprintln!("usage: nlint dev dts [--write <nlint.d.ts>]");
+            2
+        }
+    }
 }
 
 fn versions_case(dir: &Path) -> Result<String, String> {
@@ -246,6 +374,7 @@ fn rel_of(dir: &Path, file: &Path) -> String {
 fn show(q: &Query) -> String {
     match q {
         Query::TypeOf(s) => format!("typeOf {}..{}", s.start, s.end),
+        Query::TypeDefinition(s) => format!("typeDefinition {}..{}", s.start, s.end),
         Query::Implements { span, trait_path } => {
             format!("implements {}..{} {trait_path}", span.start, span.end)
         }
@@ -284,6 +413,20 @@ impl TypeBackend for FakeTypes {
         };
         let answer = match query {
             Query::TypeOf(s) => Answer::Type(format!("Fake<`{}`>", text(*s))),
+            // `fake::<name>`, where `<name>` is the callee's last segment (`spawn` for
+            // `exec::spawn(1)`), defined at the span itself.
+            Query::TypeDefinition(s) => {
+                let t = text(*s);
+                let callee = t.split('(').next().unwrap_or("");
+                let name = callee.rsplit(['.', ':']).next().unwrap_or("").trim();
+                Answer::TypeDefinition {
+                    path: format!("fake::{}", if name.is_empty() { "Fake" } else { name }),
+                    location: crate::types::Location {
+                        file: file.to_path_buf(),
+                        span: *s,
+                    },
+                }
+            }
             Query::Implements { trait_path, .. } if trait_path.ends_with("Clone") => Answer::Holds,
             Query::Implements { trait_path, .. } if trait_path.ends_with("Invalid") => {
                 Answer::Invalid
@@ -291,8 +434,17 @@ impl TypeBackend for FakeTypes {
             Query::Implements { .. } => Answer::NotProven,
             _ => Answer::Unknown,
         };
+        let shown = match &answer {
+            Answer::TypeDefinition { path, location } => format!(
+                "{path} at {}:{}..{}",
+                rel_of(&self.dir, &location.file),
+                location.span.start,
+                location.span.end
+            ),
+            other => format!("{other:?}"),
+        };
         self.log.borrow_mut().push(format!(
-            "{}: {} -> {answer:?}",
+            "{}: {} -> {shown}",
             rel_of(&self.dir, file),
             show(query)
         ));
@@ -420,6 +572,9 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
         let (text, diags) = if fix {
             let r = plugins::lint_and_fix(p, target, &source, reg, &settings, types);
             fixed_total += r.fixes_applied;
+            if let Some(why) = &r.rejected {
+                out.push_str(&format!("{rel}: {why}\n"));
+            }
             if r.source != source {
                 changed.push((rel.clone(), r.source.clone()));
             }
@@ -427,7 +582,7 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
         } else {
             let parse = match hand {
                 Some(tree) => syntax_api::without_overlay(tree),
-                None => syntax_api::parse_full(&source, Edition::LATEST),
+                None => syntax_api::parse_with(&source, Edition::LATEST, &settings.macros),
             };
             let d = plugins::lint_tree(p, target, &parse, reg, &settings, types);
             (source, d)

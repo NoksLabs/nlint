@@ -1,0 +1,5 @@
+// ctx.call, ctx.ancestors and ctx.closest.
+{
+  "plugins": ["./plugins/help.ts"],
+  "rules": { "help/calls": "warn", "help/where": "warn", "help/bad-kind": "warn" }
+}

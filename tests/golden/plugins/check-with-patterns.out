@@ -3,6 +3,7 @@ src/lib.rs:2:13: warning[calls/all]: plugin: v.map(|x| x + 1)
 src/lib.rs:2:13: warning[calls/all]: plugin: v.map(|x| x + 1).unwrap()
 src/lib.rs:2:13: warning[local/unwrap]: pattern: unwrap on `v.map(|x| x + 1)`
 src/lib.rs:2:15: warning[nlint/flow-demo-map-unwrap]: `map` followed by `unwrap` (flow demo rule)
+src/lib.rs:3:16: warning[calls/all]: plugin: v.unwrap()
 src/lib.rs:3:16: warning[local/unwrap]: pattern: unwrap on `v`
-5 problems (0 errors, 5 warnings)
+6 problems (0 errors, 6 warnings)
 exit: 0

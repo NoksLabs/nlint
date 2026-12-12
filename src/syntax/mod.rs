@@ -5,8 +5,8 @@
 //! flat [`Tree`] is built. Kind names follow rust-analyzer's `SyntaxKind` exactly, so our dump
 //! can be compared with rust-analyzer's `test_data/*.rast` files.
 //!
-//! Macro calls from a fixed std list get a second parse of their arguments in the
-//! [`Overlay`]; the main tree stays identical to rust-analyzer's.
+//! Macro calls from a fixed std list (plus configured [`MacroPaths`]) get a second parse of their
+//! arguments in the [`Overlay`]; the main tree stays identical to rust-analyzer's.
 
 mod build;
 pub mod dev;
@@ -29,7 +29,7 @@ mod unicode;
 
 pub use edition::{Edition, edition_for_file};
 pub use kinds::SyntaxKind;
-pub use overlay::{CallSite, MACROS, MacroArgs, Overlay, Shape};
+pub use overlay::{CallSite, MACROS, MacroArgs, MacroPaths, Overlay, Shape};
 pub use tree::{Children, Element};
 
 /// A token or node kind: the value of a [`SyntaxKind`].
@@ -177,7 +177,13 @@ impl PatternEntry {
 /// expression, statement, item and type entries are tried in that order. The first entry that
 /// consumes everything without errors wins; the tree's root is a `SOURCE_FILE` wrapper around
 /// the pattern node. On failure, returns the error of the entry that got furthest.
-pub fn parse_pattern(text: &str, edition: Edition) -> Result<(Parse, PatternEntry), SyntaxError> {
+///
+/// `macros` extends the overlaid macros, as for [`parse_with`].
+pub fn parse_pattern(
+    text: &str,
+    edition: Edition,
+    macros: &MacroPaths,
+) -> Result<(Parse, PatternEntry), SyntaxError> {
     let lexed = lexer::lex_pattern(text, edition);
     if let Some((tok, msg)) = lexed.errors.first() {
         return Err(SyntaxError {
@@ -196,7 +202,7 @@ pub fn parse_pattern(text: &str, edition: Edition) -> Result<(Parse, PatternEntr
         let (tree, errors) = tree::build_with_entry(text.to_string(), &lexed, edition, f);
         match errors.into_iter().next() {
             None => {
-                let overlay = overlay::build(&tree, &lexed, edition);
+                let overlay = overlay::build(&tree, &lexed, edition, macros);
                 return Ok((
                     Parse {
                         tree,
@@ -221,10 +227,15 @@ pub fn parse_pattern(text: &str, edition: Edition) -> Result<(Parse, PatternEntr
 
 /// Parses a whole source file.
 pub fn parse(source: impl Into<String>, edition: Edition) -> Parse {
+    parse_with(source, edition, &MacroPaths::default())
+}
+
+/// [`parse`] with `macros` overlaid on top of the std list ([`MACROS`]).
+pub fn parse_with(source: impl Into<String>, edition: Edition, macros: &MacroPaths) -> Parse {
     let source = source.into();
     let lexed = lexer::lex(&source, edition);
     let (mut tree, errors) = tree::build_source_file(source, &lexed, edition);
-    let overlay = overlay::build(&tree, &lexed, edition);
+    let overlay = overlay::build(&tree, &lexed, edition, macros);
     tree.source.shrink_to_fit();
     Parse {
         tree,
