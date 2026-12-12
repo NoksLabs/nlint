@@ -62,6 +62,9 @@ pub struct Options {
     pub node: Option<PathBuf>,
     /// Per-call timeout; [`DEFAULT_TIMEOUT`] when `None`.
     pub timeout: Option<Duration>,
+    /// Copy the host's stderr (plugin `console.*` output) to ours. `None`: yes, unless
+    /// `NLINT_PLUGIN_STDERR=0`.
+    pub forward_stderr: Option<bool>,
 }
 
 /// Formats [`MIN_NODE`].
@@ -306,8 +309,9 @@ impl Host {
             });
         let tail = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&tail);
-        // Copy the host's stderr (plugin `console.log` output) to ours: `NLINT_PLUGIN_STDERR=1`.
-        let forward_stderr = std::env::var_os("NLINT_PLUGIN_STDERR").is_some_and(|v| v == "1");
+        let forward_stderr = opts
+            .forward_stderr
+            .unwrap_or_else(|| std::env::var_os("NLINT_PLUGIN_STDERR").is_none_or(|v| v != "0"));
         let spawned = spawned.and_then(|_| {
             thread::Builder::new()
                 .name("nlint-host-stderr".to_string())

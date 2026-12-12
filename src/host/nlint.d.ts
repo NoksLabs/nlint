@@ -24,7 +24,9 @@
 //     },
 //   });
 //
-// Rules are named `<plugin name>/<rule key>` in nlint.json and in directives.
+// Rules are named `<plugin name>/<rule key>` in nlint.json and in directives. They are off until
+// nlint.json enables them ("warn", "error" or ["warn", options]). Plugin console output goes to
+// stderr; set NLINT_PLUGIN_STDERR=0 to silence it.
 
 declare module "nlint" {
   /** A byte range in the UTF-8 source: `start..end`. */

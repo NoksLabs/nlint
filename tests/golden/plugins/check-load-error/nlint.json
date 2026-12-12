@@ -1,0 +1,1 @@
+{ "plugins": ["./bad.ts", "./good.ts"], "rules": { "good/ok": "warn", "nlint/dbg-macro": "warn" } }

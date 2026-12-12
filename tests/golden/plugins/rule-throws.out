@@ -1,7 +1,7 @@
 rules:
-  throws/boom group=plugin fixable=- types=false default=warn
-  throws/bad-id group=plugin fixable=- types=false default=warn
-  throws/fine group=plugin fixable=- types=false default=warn
+  throws/boom group=plugin fixable=- types=false default=off
+  throws/bad-id group=plugin fixable=- types=false default=off
+  throws/fine group=plugin fixable=- types=false default=off
 report:
 src/lib.rs:1:10: error[plugin-error]: rule `throws/boom` threw: Error: boom on purpose (throws.ts:9:19)
 src/lib.rs:1:10: warning[throws/fine]: still runs

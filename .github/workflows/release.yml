@@ -1,0 +1,159 @@
+name: Release
+
+# Pushing a `v*` tag builds one static binary per target, smoke-tests each on its own runner,
+# writes SHA256SUMS, installs from the release files with install.sh, and publishes the release.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+            exe: .exe
+            # Link the C runtime statically so the binary needs no VC++ redistributable.
+            rustflags: -C target-feature=+crt-static
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      EXE: ${{ matrix.exe }}
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check that the tag matches the Cargo.toml version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
+            exit 1
+          fi
+
+      - name: Install the pinned toolchain (rust-toolchain.toml) and the target
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+
+      - name: Install musl-tools
+        if: contains(matrix.target, 'linux-musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Build
+        run: cargo build --release --locked --target "$TARGET"
+
+      - name: Smoke test
+        run: |
+          bin="$PWD/target/$TARGET/release/nlint$EXE"
+          "$bin" --version
+          test "$("$bin" --version)" = "nlint ${GITHUB_REF_NAME#v}"
+
+          # Linux builds must be fully static.
+          if [ "$RUNNER_OS" = Linux ]; then
+            file "$bin"
+            file "$bin" | grep -E 'statically linked|static-pie linked' >/dev/null
+          fi
+
+          # `check` on a tiny project: one unused directive, reported as an error (exit 1).
+          status=0
+          (cd tests/golden/install/project && "$bin" check) >"$RUNNER_TEMP/smoke.out" || status=$?
+          cat "$RUNNER_TEMP/smoke.out"
+          test "$status" = 1
+          grep -q 'error\[unused-directive\]' "$RUNNER_TEMP/smoke.out"
+
+          # The golden suites, run by the release binary.
+          "$bin" dev json --golden tests/golden/json
+          "$bin" dev glob --golden tests/golden/glob
+          "$bin" dev config --golden tests/golden/config
+          "$bin" dev directives --golden tests/golden/directives
+          "$bin" dev check --golden tests/golden/check
+          "$bin" dev upgrade --golden tests/golden/install/upgrade
+
+          # install.sh and `nlint upgrade` against a fake release of this binary.
+          if [ "$RUNNER_OS" != Windows ]; then
+            sh tests/golden/install/install-sh.sh "$bin"
+          fi
+
+      - name: Stage the release asset
+        run: |
+          mkdir -p dist
+          cp "target/$TARGET/release/nlint$EXE" "dist/nlint-$TARGET$EXE"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nlint-${{ matrix.target }}
+          path: dist/nlint-${{ matrix.target }}${{ matrix.exe }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: nlint-*
+          path: dist
+          merge-multiple: true
+
+      - name: Write SHA256SUMS
+        working-directory: dist
+        run: |
+          ls -l
+          test "$(find . -maxdepth 1 -type f -name 'nlint-*' | wc -l)" -eq 5
+          sha256sum nlint-* >SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Install from the release files with install.sh
+        run: |
+          python3 -I -m http.server 8765 --bind 127.0.0.1 --directory dist &
+          server=$!
+          trap 'kill "$server"' EXIT
+          for _ in $(seq 50); do
+            curl -fs -o /dev/null http://127.0.0.1:8765/SHA256SUMS && break
+            sleep 0.2
+          done
+          NLINT_DOWNLOAD_BASE=http://127.0.0.1:8765 NLINT_INSTALL_DIR="$RUNNER_TEMP/bin" \
+            sh install.sh "$GITHUB_REF_NAME"
+          test "$("$RUNNER_TEMP/bin/nlint" --version)" = "nlint ${GITHUB_REF_NAME#v}"
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          flags=()
+          case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$TAG" dist/nlint-* dist/SHA256SUMS install.sh install.ps1 \
+            --repo "$GITHUB_REPOSITORY" --title "nlint $TAG" --generate-notes --verify-tag "${flags[@]}"

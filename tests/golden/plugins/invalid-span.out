@@ -1,7 +1,7 @@
 rules:
-  spans/inside-char group=plugin fixable=- types=false default=warn
-  spans/past-end group=plugin fixable=- types=false default=warn
-  spans/ok group=plugin fixable=- types=false default=warn
+  spans/inside-char group=plugin fixable=- types=false default=off
+  spans/past-end group=plugin fixable=- types=false default=off
+  spans/ok group=plugin fixable=- types=false default=off
 report:
 src/a.rs:1:1: error[plugin-error]: rule `spans/inside-char` reported a span outside the file or inside a character
 src/a.rs:1:1: error[plugin-error]: rule `spans/past-end` reported a span outside the file or inside a character

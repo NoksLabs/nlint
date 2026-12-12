@@ -1,0 +1,36 @@
+> source
+public
+> source token
+api
+> source gh token
+gh
+> source base=https://mirror.example.com/nlint/ gh token
+base https://mirror.example.com/nlint (http allowed: false)
+> source base=http://127.0.0.1:8123
+base http://127.0.0.1:8123 (http allowed: true)
+> source base=http://localhost/
+base http://localhost (http allowed: true)
+> source base=http://[::1]:9000/rel
+base http://[::1]:9000/rel (http allowed: true)
+> source base=http://localhost.example.com
+error: NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): http://localhost.example.com
+> source base=http://mirror.example.com
+error: NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): http://mirror.example.com
+> source base=ftp://127.0.0.1
+error: NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): ftp://127.0.0.1
+> url public latest nlint-x86_64-unknown-linux-musl
+https://github.com/NoksLabs/nlint/releases/latest/download/nlint-x86_64-unknown-linux-musl
+> url public v0.2.0 nlint-x86_64-pc-windows-msvc.exe
+https://github.com/NoksLabs/nlint/releases/download/v0.2.0/nlint-x86_64-pc-windows-msvc.exe
+> url base=https://mirror.example.com/nlint/ v0.2.0 SHA256SUMS
+https://mirror.example.com/nlint/SHA256SUMS
+> url base=http://example.com latest SHA256SUMS
+error: NLINT_DOWNLOAD_BASE must be an https URL (or http on loopback): http://example.com
+> release-api latest
+https://api.github.com/repos/NoksLabs/nlint/releases/latest
+> release-api v0.2.0
+https://api.github.com/repos/NoksLabs/nlint/releases/tags/v0.2.0
+> gh latest nlint-aarch64-apple-darwin
+gh release download --repo NoksLabs/nlint --pattern nlint-aarch64-apple-darwin --output OUT --clobber
+> gh v0.2.0 SHA256SUMS
+gh release download v0.2.0 --repo NoksLabs/nlint --pattern SHA256SUMS --output OUT --clobber

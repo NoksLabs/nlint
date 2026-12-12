@@ -161,10 +161,14 @@ impl Settings {
 pub type Reported = directives::Reported;
 
 /// Lints `source`: rules, then directives and built-in reports. Sorted by position.
-pub fn lint(source: &str, registry: &Registry, settings: &Settings) -> Vec<Reported> {
-    lint_tree(&syntax_api::parse(source), registry, settings, |_, _| {
-        Vec::new()
-    })
+pub fn lint(
+    source: &str,
+    edition: syntax_api::Edition,
+    registry: &Registry,
+    settings: &Settings,
+) -> Vec<Reported> {
+    let tree = syntax_api::parse(source, edition);
+    lint_tree(&tree, registry, settings, |_, _| Vec::new())
 }
 
 /// [`lint`] over a parsed tree, adding the diagnostics of `extra` (plugin rules) before
@@ -246,8 +250,13 @@ pub struct Fixed {
 }
 
 /// Lints, applies safe fixes, and re-lints, up to [`fixer::MAX_PASSES`] fix passes.
-pub fn lint_and_fix(source: &str, registry: &Registry, settings: &Settings) -> Fixed {
-    fix_loop(source, |text| lint(text, registry, settings))
+pub fn lint_and_fix(
+    source: &str,
+    edition: syntax_api::Edition,
+    registry: &Registry,
+    settings: &Settings,
+) -> Fixed {
+    fix_loop(source, |text| lint(text, edition, registry, settings))
 }
 
 /// The fix loop over any lint function: lint, apply the safe fixes that do not conflict,

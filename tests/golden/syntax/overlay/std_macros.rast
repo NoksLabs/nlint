@@ -1,0 +1,661 @@
+SOURCE_FILE
+  FN
+    FN_KW "fn"
+    WHITESPACE " "
+    NAME
+      IDENT "f"
+    PARAM_LIST
+      L_PAREN "("
+      R_PAREN ")"
+    WHITESPACE " "
+    BLOCK_EXPR
+      STMT_LIST
+        L_CURLY "{"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "assert_eq"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                IDENT "a"
+                DOT "."
+                IDENT "len"
+                TOKEN_TREE
+                  L_PAREN "("
+                  R_PAREN ")"
+                COMMA ","
+                WHITESPACE " "
+                INT_NUMBER "3"
+                COMMA ","
+                WHITESPACE " "
+                STRING "\"len was {}\""
+                COMMA ","
+                WHITESPACE " "
+                IDENT "a"
+                DOT "."
+                IDENT "len"
+                TOKEN_TREE
+                  L_PAREN "("
+                  R_PAREN ")"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "assert"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                IDENT "x"
+                WHITESPACE " "
+                R_ANGLE ">"
+                WHITESPACE " "
+                INT_NUMBER "0"
+                WHITESPACE " "
+                AMP "&"
+                AMP "&"
+                WHITESPACE " "
+                IDENT "y"
+                WHITESPACE " "
+                L_ANGLE "<"
+                WHITESPACE " "
+                INT_NUMBER "2"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "debug_assert_ne"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                IDENT "x"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "y"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        LET_STMT
+          LET_KW "let"
+          WHITESPACE " "
+          IDENT_PAT
+            NAME
+              IDENT "v"
+          WHITESPACE " "
+          EQ "="
+          WHITESPACE " "
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "vec"
+              BANG "!"
+              TOKEN_TREE
+                L_BRACK "["
+                INT_NUMBER "1"
+                COMMA ","
+                WHITESPACE " "
+                INT_NUMBER "2"
+                COMMA ","
+                WHITESPACE " "
+                INT_NUMBER "3"
+                R_BRACK "]"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        LET_STMT
+          LET_KW "let"
+          WHITESPACE " "
+          IDENT_PAT
+            NAME
+              IDENT "w"
+          WHITESPACE " "
+          EQ "="
+          WHITESPACE " "
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "vec"
+              BANG "!"
+              TOKEN_TREE
+                L_BRACK "["
+                INT_NUMBER "0u8"
+                SEMICOLON ";"
+                WHITESPACE " "
+                IDENT "n"
+                WHITESPACE " "
+                STAR "*"
+                WHITESPACE " "
+                INT_NUMBER "2"
+                R_BRACK "]"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        LET_STMT
+          LET_KW "let"
+          WHITESPACE " "
+          IDENT_PAT
+            NAME
+              IDENT "ok"
+          WHITESPACE " "
+          EQ "="
+          WHITESPACE " "
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "matches"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                IDENT "x"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "Some"
+                TOKEN_TREE
+                  L_PAREN "("
+                  INT_NUMBER "1"
+                  WHITESPACE " "
+                  PIPE "|"
+                  WHITESPACE " "
+                  INT_NUMBER "2"
+                  R_PAREN ")"
+                WHITESPACE " "
+                IF_KW "if"
+                WHITESPACE " "
+                IDENT "y"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "println"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                STRING "\"{name} {}\""
+                COMMA ","
+                WHITESPACE " "
+                IDENT "value"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "name"
+                WHITESPACE " "
+                EQ "="
+                WHITESPACE " "
+                IDENT "n"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          TRY_EXPR
+            MACRO_EXPR
+              MACRO_CALL
+                PATH
+                  PATH
+                    PATH_SEGMENT
+                      NAME_REF
+                        IDENT "std"
+                  COLON2 "::"
+                  PATH_SEGMENT
+                    NAME_REF
+                      IDENT "write"
+                BANG "!"
+                TOKEN_TREE
+                  L_PAREN "("
+                  IDENT "f"
+                  COMMA ","
+                  WHITESPACE " "
+                  STRING "\"{}\""
+                  COMMA ","
+                  WHITESPACE " "
+                  IDENT "x"
+                  R_PAREN ")"
+            QUESTION "?"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "dbg"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                IDENT "a"
+                DOT "."
+                IDENT "b"
+                TOKEN_TREE
+                  L_PAREN "("
+                  R_PAREN ")"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "c"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "unreachable"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "assert_eq"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                IDENT "v"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "vec"
+                BANG "!"
+                TOKEN_TREE
+                  L_BRACK "["
+                  IDENT "a"
+                  WHITESPACE " "
+                  R_ANGLE ">"
+                  R_ANGLE ">"
+                  WHITESPACE " "
+                  INT_NUMBER "1"
+                  COMMA ","
+                  WHITESPACE " "
+                  IDENT "b"
+                  R_BRACK "]"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "custom"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                IDENT "not"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "overlaid"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "assert"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                IDENT "this"
+                WHITESPACE " "
+                IDENT "is"
+                WHITESPACE " "
+                IDENT "not"
+                WHITESPACE " "
+                IDENT "an"
+                WHITESPACE " "
+                IDENT "expression"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "format"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                STRING "\"{type}\""
+                COMMA ","
+                WHITESPACE " "
+                TYPE_KW "type"
+                WHITESPACE " "
+                EQ "="
+                WHITESPACE " "
+                INT_NUMBER "1"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n"
+        R_CURLY "}"
+  WHITESPACE "\n"
+overlay assert_eq! 23..58
+  ARG_LIST
+    L_PAREN "("
+    METHOD_CALL_EXPR
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "a"
+      DOT "."
+      NAME_REF
+        IDENT "len"
+      ARG_LIST
+        L_PAREN "("
+        R_PAREN ")"
+    COMMA ","
+    WHITESPACE " "
+    LITERAL
+      INT_NUMBER "3"
+    COMMA ","
+    WHITESPACE " "
+    LITERAL
+      STRING "\"len was {}\""
+    COMMA ","
+    WHITESPACE " "
+    METHOD_CALL_EXPR
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "a"
+      DOT "."
+      NAME_REF
+        IDENT "len"
+      ARG_LIST
+        L_PAREN "("
+        R_PAREN ")"
+    R_PAREN ")"
+overlay assert! 71..87
+  ARG_LIST
+    L_PAREN "("
+    BIN_EXPR
+      BIN_EXPR
+        PATH_EXPR
+          PATH
+            PATH_SEGMENT
+              NAME_REF
+                IDENT "x"
+        WHITESPACE " "
+        R_ANGLE ">"
+        WHITESPACE " "
+        LITERAL
+          INT_NUMBER "0"
+      WHITESPACE " "
+      AMP "&"
+      AMP "&"
+      WHITESPACE " "
+      BIN_EXPR
+        PATH_EXPR
+          PATH
+            PATH_SEGMENT
+              NAME_REF
+                IDENT "y"
+        WHITESPACE " "
+        L_ANGLE "<"
+        WHITESPACE " "
+        LITERAL
+          INT_NUMBER "2"
+    R_PAREN ")"
+overlay debug_assert_ne! 109..115
+  ARG_LIST
+    L_PAREN "("
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "x"
+    COMMA ","
+    WHITESPACE " "
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "y"
+    R_PAREN ")"
+overlay vec! 133..142
+  ARRAY_EXPR
+    L_BRACK "["
+    LITERAL
+      INT_NUMBER "1"
+    COMMA ","
+    WHITESPACE " "
+    LITERAL
+      INT_NUMBER "2"
+    COMMA ","
+    WHITESPACE " "
+    LITERAL
+      INT_NUMBER "3"
+    R_BRACK "]"
+overlay vec! 160..172
+  ARRAY_EXPR
+    L_BRACK "["
+    LITERAL
+      INT_NUMBER "0u8"
+    SEMICOLON ";"
+    WHITESPACE " "
+    BIN_EXPR
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "n"
+      WHITESPACE " "
+      STAR "*"
+      WHITESPACE " "
+      LITERAL
+        INT_NUMBER "2"
+    R_BRACK "]"
+overlay matches! 195..216
+  ARG_LIST
+    L_PAREN "("
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "x"
+    COMMA ","
+    WHITESPACE " "
+    MATCH_ARM
+      TUPLE_STRUCT_PAT
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "Some"
+        L_PAREN "("
+        OR_PAT
+          LITERAL_PAT
+            LITERAL
+              INT_NUMBER "1"
+          WHITESPACE " "
+          PIPE "|"
+          WHITESPACE " "
+          LITERAL_PAT
+            LITERAL
+              INT_NUMBER "2"
+        R_PAREN ")"
+      WHITESPACE " "
+      MATCH_GUARD
+        IF_KW "if"
+        WHITESPACE " "
+        PATH_EXPR
+          PATH
+            PATH_SEGMENT
+              NAME_REF
+                IDENT "y"
+    R_PAREN ")"
+overlay println! 230..260
+  ARG_LIST
+    L_PAREN "("
+    LITERAL
+      STRING "\"{name} {}\""
+    COMMA ","
+    WHITESPACE " "
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "value"
+    COMMA ","
+    WHITESPACE " "
+    FORMAT_ARGS_ARG
+      NAME
+        IDENT "name"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "n"
+    R_PAREN ")"
+overlay write! 277..289
+  ARG_LIST
+    L_PAREN "("
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "f"
+    COMMA ","
+    WHITESPACE " "
+    LITERAL
+      STRING "\"{}\""
+    COMMA ","
+    WHITESPACE " "
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "x"
+    R_PAREN ")"
+overlay dbg! 300..310
+  ARG_LIST
+    L_PAREN "("
+    METHOD_CALL_EXPR
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "a"
+      DOT "."
+      NAME_REF
+        IDENT "b"
+      ARG_LIST
+        L_PAREN "("
+        R_PAREN ")"
+    COMMA ","
+    WHITESPACE " "
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "c"
+    R_PAREN ")"
+overlay unreachable! 328..330
+  ARG_LIST
+    L_PAREN "("
+    R_PAREN ")"
+overlay assert_eq! 346..366
+  ARG_LIST
+    L_PAREN "("
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "v"
+    COMMA ","
+    WHITESPACE " "
+    MACRO_EXPR
+      MACRO_CALL
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "vec"
+        BANG "!"
+        TOKEN_TREE
+          L_BRACK "["
+          IDENT "a"
+          WHITESPACE " "
+          R_ANGLE ">"
+          R_ANGLE ">"
+          WHITESPACE " "
+          INT_NUMBER "1"
+          COMMA ","
+          WHITESPACE " "
+          IDENT "b"
+          R_BRACK "]"
+    R_PAREN ")"
+overlay vec! (nested) 354..365
+  ARRAY_EXPR
+    L_BRACK "["
+    BIN_EXPR
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "a"
+      WHITESPACE " "
+      R_ANGLE ">"
+      R_ANGLE ">"
+      WHITESPACE " "
+      LITERAL
+        INT_NUMBER "1"
+    COMMA ","
+    WHITESPACE " "
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "b"
+    R_BRACK "]"
+overlay format! 447..467
+  ARG_LIST
+    L_PAREN "("
+    LITERAL
+      STRING "\"{type}\""
+    COMMA ","
+    WHITESPACE " "
+    FORMAT_ARGS_ARG
+      NAME
+        TYPE_KW "type"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      LITERAL
+        INT_NUMBER "1"
+    R_PAREN ")"

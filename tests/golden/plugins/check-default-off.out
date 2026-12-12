@@ -1,0 +1,4 @@
+$ nlint check
+src/lib.rs:2:5: warning[calls/named]: named: v.len()
+1 problem (0 errors, 1 warning)
+exit: 0

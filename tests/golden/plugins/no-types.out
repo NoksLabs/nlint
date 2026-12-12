@@ -1,5 +1,5 @@
 rules:
-  types/show group=plugin fixable=- types=true default=warn
+  types/show group=plugin fixable=- types=true default=off
 report:
 src/lib.rs:1:29: warning[types/show]: typeOf=null implements=unknown
 1 problem (0 errors, 1 warning)

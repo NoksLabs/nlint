@@ -1,0 +1,10 @@
+$ nlint check
+e2015/src/lib.rs:3:21: error[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+e2015/src/lib.rs:10:9: error[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+e2018/src/lib.rs:3:20: error[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+e2018/src/lib.rs:8:21: error[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+e2018/src/lib.rs:9:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `r#try`
+e2018/src/lib.rs:14:9: warning[nlint/todo-macro]: `todo!` panics when reached; finish the code
+6 problems (4 errors, 2 warnings)
+exit: 1

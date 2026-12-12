@@ -1,0 +1,3 @@
+$ nlint check
+stderr: nlint: cannot load plugin `./bad.ts`: SyntaxError: Expected ',', got '<eof>'
+exit: 2

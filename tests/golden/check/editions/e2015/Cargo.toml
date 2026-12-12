@@ -1,0 +1,4 @@
+[package]
+name = "e2015"
+version = "0.1.0"
+# No `edition` key: Cargo defaults to 2015, where `try` is an identifier too.

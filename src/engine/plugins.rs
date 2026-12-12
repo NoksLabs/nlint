@@ -5,15 +5,17 @@
 //! rules and the enabled plugin rules over one file; the host's `types/*` requests are answered
 //! by the caller's [`TypeBackend`].
 //!
-//! Failures become diagnostics of the built-in rule [`PLUGIN_ERROR`], never a crash of nlint:
-//! a plugin that fails to load is reported once on `nlint.json`; a rule that throws is reported
-//! on the file (at the node being visited, when known); a host that crashes or hangs is reported
-//! once on the file being linted, and plugin rules are skipped for the rest of the run.
+//! Plugin rules are off until `nlint.json` enables them (as in oxlint). A plugin that cannot
+//! be loaded is a setup error: [`load`] fails and nothing is linted. Failures while linting
+//! become diagnostics of the built-in rule [`PLUGIN_ERROR`], never a crash of nlint: a rule
+//! that throws is reported on the file (at the node being visited, when known); a host that
+//! crashes or hangs is reported once, on the file being linted, and plugin rules are skipped
+//! for the rest of the run.
 
 use std::path::{Path, PathBuf};
 
-use super::rules::{Check, Rule, UNKNOWN_RULE};
-use super::syntax_api::{self, Tree, kinds};
+use super::rules::{Check, Rule};
+use super::syntax_api::{self, Edition, Tree};
 use super::{
     Diagnostic, Edit, Fix, FixKind, Fixed, Needs, Registry, Reported, RuleMeta, Settings, Severity,
     Span, directives,
@@ -21,36 +23,26 @@ use super::{
 use crate::config::Config;
 use crate::host::{self, Host};
 use crate::json::Value;
+use crate::syntax::SyntaxKind;
 use crate::types::{Answer, Query, TypeBackend};
 
-/// Reports plugin load errors, rule exceptions and host crashes.
+/// Reports plugin rule exceptions and host crashes.
 pub const PLUGIN_ERROR: &str = "plugin-error";
 
 /// Severity of plugin rules that `nlint.json` does not mention.
-pub const DEFAULT_SEVERITY: Severity = Severity::Warn;
+pub const DEFAULT_SEVERITY: Severity = Severity::Off;
 
-/// PascalCase kind names by kind value, sent to the host so that visitor keys can be resolved.
-///
-/// STAND-IN UNTIL M1 MERGES: built from the placeholder constants in [`syntax_api::kinds`].
-/// After the merge, build it from the parser's kind table (every rust-analyzer kind).
+/// PascalCase kind names by kind value (`MethodCallExpr`), sent to the host so that visitor
+/// keys can be resolved. Built from the parser's kind table (rust-analyzer's names).
 pub fn kind_names() -> Vec<String> {
-    let table = [
-        (kinds::WHITESPACE, "WHITESPACE"),
-        (kinds::COMMENT, "COMMENT"),
-        (kinds::STRING, "STRING"),
-        (kinds::IDENT, "IDENT"),
-        (kinds::SOURCE_FILE, "SOURCE_FILE"),
-        (kinds::METHOD_CALL_EXPR, "METHOD_CALL_EXPR"),
-        (kinds::MACRO_CALL, "MACRO_CALL"),
-        (kinds::NAME_REF, "NAME_REF"),
-        (kinds::PATH, "PATH"),
-        (kinds::TOKEN_TREE, "TOKEN_TREE"),
-    ];
-    let mut names = vec![String::new(); usize::from(kinds::COUNT)];
-    for (k, name) in table {
-        names[usize::from(k.0)] = pascal_case(name);
-    }
-    names
+    (0..SyntaxKind::COUNT)
+        .map(|i| {
+            u16::try_from(i)
+                .ok()
+                .and_then(SyntaxKind::from_raw)
+                .map_or_else(String::new, |k| pascal_case(k.name()))
+        })
+        .collect()
 }
 
 /// `METHOD_CALL_EXPR` -> `MethodCallExpr`.
@@ -96,46 +88,18 @@ impl Plugins {
 
 /// The result of [`load`].
 pub struct Loaded {
-    /// The input registry plus [`PLUGIN_ERROR`] and every plugin rule.
+    /// The input registry plus, with plugins, [`PLUGIN_ERROR`] and every plugin rule.
     pub registry: Registry,
     /// `None` when the config lists no plugins.
     pub plugins: Option<Plugins>,
-    /// Plugin load errors, located in the config text.
-    pub config_diagnostics: Vec<Reported>,
-    /// Some plugin failed to load, so its rule names are unknown.
-    some_failed: bool,
-}
-
-impl Loaded {
-    /// `config.check_rule_names` plus the plugin load errors. While a plugin failed to load,
-    /// `unknown-rule` reports for plugin-style names (`x/y` outside `nlint/`) are dropped:
-    /// the load error already explains them.
-    pub fn check_rule_names(&self, config: &Config) -> Vec<Reported> {
-        let mut out: Vec<Reported> = config
-            .check_rule_names(&self.registry)
-            .into_iter()
-            .filter(|(d, _)| {
-                !(self.some_failed && d.rule == UNKNOWN_RULE && is_plugin_style(config, d.span))
-            })
-            .collect();
-        out.extend(self.config_diagnostics.iter().cloned());
-        out.sort_by_key(|(d, _)| d.span);
-        out
-    }
-}
-
-fn is_plugin_style(config: &Config, span: Span) -> bool {
-    let quoted = config
-        .source
-        .get(span.start as usize..span.end as usize)
-        .unwrap_or("");
-    let name = quoted.trim_matches('"');
-    name.contains('/') && !name.starts_with("nlint/")
 }
 
 /// Starts the host for `config.plugins` (paths relative to `base`) and registers their rules.
-/// Returns the registry unchanged when there are no plugins. `Err` only when the host cannot
-/// run at all (no Node, Node too old, cannot spawn); that is a setup error, like a bad config.
+/// Returns the registry unchanged when there are no plugins.
+///
+/// `Err` is a setup error, one problem per line: no Node or a Node that is too old, a plugin
+/// file that is missing or does not load, a rule name that is taken, or a host that fails
+/// during startup.
 pub fn load(
     config: &Config,
     base: &Path,
@@ -146,8 +110,6 @@ pub fn load(
         return Ok(Loaded {
             registry,
             plugins: None,
-            config_diagnostics: Vec::new(),
-            some_failed: false,
         });
     }
     registry.rules.push(Rule {
@@ -159,39 +121,23 @@ pub fn load(
             needs: Needs::default(),
             kinds: Vec::new(),
             replaced_by: None,
-            docs: "A plugin failed to load, a plugin rule threw, or the plugin host crashed."
+            docs: "A plugin rule threw, reported an invalid span, or the plugin host crashed."
                 .to_string(),
         },
         check: Check::Builtin,
     });
-    let error_severity = config.settings_for("").severity(&registry, PLUGIN_ERROR);
-    let mut diags = Vec::new();
-    let at_plugin = |p: &str| -> Span {
-        let quoted = crate::json::Value::from(p).to_json();
-        match config.source.find(&quoted) {
-            Some(i) => Span {
-                start: i as u32,
-                end: (i + quoted.len()) as u32,
-            },
-            None => Span { start: 0, end: 0 },
-        }
-    };
 
+    let mut errors = Vec::new();
     let mut paths: Vec<(String, PathBuf)> = Vec::new();
     for p in &config.plugins {
         let full = std::path::absolute(base.join(p)).unwrap_or_else(|_| base.join(p));
         if full.is_file() {
             paths.push((p.clone(), full));
         } else {
-            let d = directives::builtin(
-                PLUGIN_ERROR,
-                at_plugin(p),
-                format!("cannot find plugin `{p}`"),
-            );
-            diags.push((d, error_severity));
+            errors.push(format!("cannot find plugin `{p}`"));
         }
     }
-
+    // Missing files are reported together with load errors of the others, below.
     let mut host = Host::start(opts)?;
     let params = Value::object([
         ("version", Value::from(env!("CARGO_PKG_VERSION"))),
@@ -210,25 +156,10 @@ pub fn load(
         ),
     ]);
     let no_requests = &mut |m: &str, _: &Value| Err(format!("`{m}` is not available during init"));
-    let init = host.call("init", params, no_requests);
-    let init = match init {
-        Ok(v) => v,
-        Err(e) => {
-            let span = paths
-                .first()
-                .map_or(Span { start: 0, end: 0 }, |(p, _)| at_plugin(p));
-            let msg = format!("the plugin host failed to start: {}", scrub(&e, base));
-            diags.push((directives::builtin(PLUGIN_ERROR, span, msg), error_severity));
-            return Ok(Loaded {
-                registry,
-                plugins: None,
-                config_diagnostics: diags,
-                some_failed: true,
-            });
-        }
-    };
+    let init = host
+        .call("init", params, no_requests)
+        .map_err(|e| format!("the plugin host failed to start: {}", scrub(&e, base)))?;
 
-    let mut some_failed = !diags.is_empty();
     for err in init.get("errors").and_then(Value::as_array).unwrap_or(&[]) {
         let file = err.get("plugin").and_then(Value::as_str).unwrap_or("");
         let shown = paths
@@ -236,12 +167,10 @@ pub fn load(
             .find(|(_, f)| f.to_string_lossy() == file)
             .map_or(file, |(p, _)| p.as_str());
         let message = err.get("message").and_then(Value::as_str).unwrap_or("");
-        let msg = format!("cannot load plugin `{shown}`: {}", scrub(message, base));
-        diags.push((
-            directives::builtin(PLUGIN_ERROR, at_plugin(shown), msg),
-            error_severity,
+        errors.push(format!(
+            "cannot load plugin `{shown}`: {}",
+            scrub(message, base)
         ));
-        some_failed = true;
     }
 
     let mut options = Vec::new();
@@ -251,10 +180,8 @@ pub fn load(
         };
         let meta = r.get("meta").cloned().unwrap_or(Value::Null);
         if registry.get(name).is_some() {
-            let msg = format!("plugin rule `{name}` has the same name as an existing rule");
-            diags.push((
-                directives::builtin(PLUGIN_ERROR, Span { start: 0, end: 0 }, msg),
-                error_severity,
+            errors.push(format!(
+                "plugin rule `{name}` has the same name as an existing rule"
             ));
             continue;
         }
@@ -268,20 +195,12 @@ pub fn load(
             options.push((name.to_string(), o.clone()));
         }
     }
-    let configure = Value::object([("rules", Value::Object(options))]);
-    if let Err(e) = host.call("configure", configure, no_requests) {
-        let msg = format!("the plugin host failed: {}", scrub(&e, base));
-        diags.push((
-            directives::builtin(PLUGIN_ERROR, Span { start: 0, end: 0 }, msg),
-            error_severity,
-        ));
-        return Ok(Loaded {
-            registry,
-            plugins: None,
-            config_diagnostics: diags,
-            some_failed: true,
-        });
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
     }
+    let configure = Value::object([("rules", Value::Object(options))]);
+    host.call("configure", configure, no_requests)
+        .map_err(|e| format!("the plugin host failed: {}", scrub(&e, base)))?;
     Ok(Loaded {
         registry,
         plugins: Some(Plugins {
@@ -289,8 +208,6 @@ pub fn load(
             send_tree: true,
             crash_reported: false,
         }),
-        config_diagnostics: diags,
-        some_failed,
     })
 }
 
@@ -336,40 +253,40 @@ fn scrub(message: &str, base: &Path) -> String {
     message.replace(&url_dir, ".").replace(&dir, ".")
 }
 
-/// Lints one file: built-in rules plus the enabled plugin rules. `path` is shown to rules as
-/// `ctx.path`; `file` is what the type backend is asked about.
+/// The file being linted.
+#[derive(Clone, Copy, Debug)]
+pub struct FileRef<'a> {
+    /// Shown to rules as `ctx.path`: relative to the config directory, `/`-separated.
+    pub path: &'a str,
+    /// What the type backend is asked about.
+    pub file: &'a Path,
+    pub edition: Edition,
+}
+
+/// Lints one file: built-in rules plus the enabled plugin rules.
 pub fn lint(
     plugins: Option<&mut Plugins>,
-    path: &str,
-    file: &Path,
+    file: FileRef<'_>,
     source: &str,
     registry: &Registry,
     settings: &Settings,
     types: &mut dyn TypeBackend,
 ) -> Vec<Reported> {
-    lint_tree(
-        plugins,
-        path,
-        file,
-        &syntax_api::parse(source),
-        registry,
-        settings,
-        types,
-    )
+    let tree = syntax_api::parse(source, file.edition);
+    lint_tree(plugins, file, &tree, registry, settings, types)
 }
 
 /// [`lint`] over an already parsed tree.
 pub fn lint_tree(
     plugins: Option<&mut Plugins>,
-    path: &str,
-    file: &Path,
+    file: FileRef<'_>,
     tree: &Tree,
     registry: &Registry,
     settings: &Settings,
     types: &mut dyn TypeBackend,
 ) -> Vec<Reported> {
     super::lint_tree(tree, registry, settings, |tree, _| match plugins {
-        Some(p) => run_plugins(p, path, file, tree, registry, settings, types),
+        Some(p) => run_plugins(p, file, tree, registry, settings, types),
         None => Vec::new(),
     })
 }
@@ -377,8 +294,7 @@ pub fn lint_tree(
 /// [`lint`] with fixes applied, as [`super::lint_and_fix`].
 pub fn lint_and_fix(
     mut plugins: Option<&mut Plugins>,
-    path: &str,
-    file: &Path,
+    file: FileRef<'_>,
     source: &str,
     registry: &Registry,
     settings: &Settings,
@@ -387,7 +303,6 @@ pub fn lint_and_fix(
     super::fix_loop(source, |text| {
         lint(
             plugins.as_deref_mut(),
-            path,
             file,
             text,
             registry,
@@ -399,8 +314,7 @@ pub fn lint_and_fix(
 
 fn run_plugins(
     plugins: &mut Plugins,
-    path: &str,
-    file: &Path,
+    target: FileRef<'_>,
     tree: &Tree,
     registry: &Registry,
     settings: &Settings,
@@ -422,7 +336,7 @@ fn run_plugins(
     let error_severity = settings.severity(registry, PLUGIN_ERROR);
     let source = tree.source.as_str();
     let params = Value::object([
-        ("path", Value::from(path)),
+        ("path", Value::from(target.path)),
         ("source", Value::from(source)),
         (
             "rules",
@@ -444,7 +358,7 @@ fn run_plugins(
             "file/tree" => Ok(host::encode_tree(tree)),
             "types/typeOf" => {
                 let span = wire_span(p.get("span"), source).ok_or("invalid span")?;
-                Ok(match types.query(file, &Query::TypeOf(span)) {
+                Ok(match types.query(target.file, &Query::TypeOf(span)) {
                     Answer::Type(t) => Value::from(t),
                     _ => Value::Null,
                 })
@@ -456,7 +370,7 @@ fn run_plugins(
                     span,
                     trait_path: trait_path.to_string(),
                 };
-                Ok(Value::from(match types.query(file, &q) {
+                Ok(Value::from(match types.query(target.file, &q) {
                     Answer::Holds => "holds",
                     Answer::NotProven => "notProven",
                     Answer::Invalid => "invalid",

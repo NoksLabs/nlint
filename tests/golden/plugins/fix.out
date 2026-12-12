@@ -1,6 +1,6 @@
 rules:
-  text/expect group=plugin fixable=fix types=false default=warn
-  text/dangerous group=plugin fixable=dangerous types=false default=warn
+  text/expect group=plugin fixable=fix types=false default=off
+  text/dangerous group=plugin fixable=dangerous types=false default=off
 report:
 src/main.rs:4:5: warning[text/dangerous]: rename `b`
   suggestion: rename `b`

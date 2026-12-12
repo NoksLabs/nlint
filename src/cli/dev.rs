@@ -175,7 +175,7 @@ fn render_config(src: &str) -> String {
 fn render_directives(src: &str) -> String {
     let registry = Registry::builtin();
     let settings = Settings::default();
-    let tree = syntax_api::parse(src);
+    let tree = syntax_api::parse(src, syntax_api::Edition::LATEST);
     let comments = engine::comment_spans(&tree);
     let lines = engine::LineIndex::new(src);
     let at = |o: u32| {
@@ -199,7 +199,7 @@ fn render_directives(src: &str) -> String {
         out.push('\n');
     }
     let lint = |text: &str| {
-        let tree = syntax_api::parse(text);
+        let tree = syntax_api::parse(text, syntax_api::Edition::LATEST);
         let comments = engine::comment_spans(&tree);
         engine::finish(text, &comments, hits(text), &registry, &settings)
     };

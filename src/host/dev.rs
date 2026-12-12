@@ -8,6 +8,9 @@
 //!     Loads nlint.json and its plugins, prints the plugin rules, lints every `*.rs` file
 //!     (sorted) and prints the report, the type queries the host made, and whether the host
 //!     process is gone afterwards. With `--fix`, also prints rewritten files.
+//! check|fix [ARGS...]
+//!     Runs `nlint check` / `nlint fix` (the real command, plugin stderr not forwarded unless
+//!     the case sets it) and prints its output, stderr lines, exit code and rewritten files.
 //! init
 //!     Runs `nlint init` twice and prints the messages and the files it wrote.
 //! versions
@@ -24,7 +27,8 @@
 //!   MacroCall 40..52            or a byte range
 //! ```
 //!
-//! Node boundaries must fall on token boundaries of the stand-in tokenizer.
+//! Node boundaries must fall on token boundaries of the lexer. Without a `.tree` file the real
+//! parser is used.
 //! `--types fake` answers `typeOf` with ``Fake<`text`>`` and `implements` with `holds` for
 //! traits ending in `Clone` and `notProven` otherwise.
 
@@ -35,9 +39,9 @@ use std::time::Duration;
 use super::{Options, check_version};
 use crate::config;
 use crate::engine::output::{self, FileReport, Summary};
-use crate::engine::plugins::{self, kind_names};
+use crate::engine::plugins::{self, FileRef, kind_names};
 use crate::engine::rules::Check;
-use crate::engine::syntax_api::{self, NO_PARENT, Tree};
+use crate::engine::syntax_api::{self, Edition, NO_PARENT, Tree};
 use crate::engine::{FixKind, Reported, Span};
 use crate::types::{Answer, NoTypes, Query, Readiness, TypeBackend};
 
@@ -121,12 +125,46 @@ fn run_case(case: &Path) -> Result<String, String> {
     let args: Vec<&str> = args_text.split_whitespace().collect();
     let result = match args.split_first() {
         Some((&"lint", rest)) => lint_case(&tmp, rest),
+        Some((&cmd @ ("check" | "fix"), rest)) => check_case(case, &tmp, cmd, rest),
         Some((&"init", _)) => init_case(&tmp),
         Some((&"versions", _)) => versions_case(&tmp),
         _ => Err(format!("args: unknown command `{}`", args_text.trim())),
     };
     let _ = fs::remove_dir_all(&tmp);
     result
+}
+
+fn check_case(case: &Path, dir: &Path, cmd: &str, rest: &[&str]) -> Result<String, String> {
+    let args: Vec<String> = rest.iter().map(|s| s.to_string()).collect();
+    let mut result = format!(
+        "$ nlint {}\n",
+        [cmd.to_string(), args.join(" ")].join(" ").trim_end()
+    );
+    match crate::cli::check::parse_args(&args, cmd == "fix") {
+        Err(e) => result.push_str(&format!("usage error: {e}\nexit: 2\n")),
+        Ok(opts) => {
+            let (mut out, mut err) = (String::new(), String::new());
+            let code = crate::cli::check::run(&opts, dir, &mut out, &mut err);
+            result.push_str(&out);
+            for line in err.lines() {
+                result.push_str(&format!("stderr: {line}\n"));
+            }
+            result.push_str(&format!("exit: {code}\n"));
+        }
+    }
+    let mut files = Vec::new();
+    collect_rs(dir, dir, &mut files).map_err(|e| e.to_string())?;
+    files.sort();
+    for rel in files {
+        let new = fs::read_to_string(dir.join(&rel)).map_err(|e| e.to_string())?;
+        let old = fs::read_to_string(case.join(&rel))
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        if new != old {
+            result.push_str(&format!("=== {rel} after fix\n{new}"));
+        }
+    }
+    Ok(result)
 }
 
 fn versions_case(dir: &Path) -> Result<String, String> {
@@ -237,7 +275,11 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut fix = false;
     let mut fake = false;
     let mut timeout = None;
-    let opts = Options::default();
+    // Plugin output stays out of the test log; crash messages still quote it.
+    let opts = Options {
+        forward_stderr: Some(false),
+        ..Options::default()
+    };
     let mut it = args.iter();
     while let Some(&a) = it.next() {
         match a {
@@ -258,7 +300,7 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut out = String::new();
     let mut loaded = match plugins::load(&config, dir, registry, &opts) {
         Ok(l) => l,
-        Err(e) => return Ok(format!("error: {e}\n")),
+        Err(e) => return Ok(e.lines().map(|l| format!("error: {l}\n")).collect()),
     };
     // Startup keeps the default timeout so that a slow machine does not fail `init`.
     if let (Some(p), Some(t)) = (loaded.plugins.as_mut(), timeout) {
@@ -286,7 +328,7 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
     }
 
     let mut results: Vec<(String, String, Vec<Reported>)> = Vec::new();
-    let config_diags = loaded.check_rule_names(&config);
+    let config_diags = config.check_rule_names(&loaded.registry);
     if !config_diags.is_empty() {
         results.push((
             "nlint.json".to_string(),
@@ -320,17 +362,22 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
         };
         let types: &mut dyn TypeBackend = if fake { &mut fake_types } else { &mut no_types };
         let reg = &loaded.registry;
+        let target = FileRef {
+            path: rel,
+            file: &full,
+            edition: Edition::LATEST,
+        };
         let p = loaded.plugins.as_mut();
         let (text, diags) = if fix {
-            let r = plugins::lint_and_fix(p, rel, &full, &source, reg, &settings, types);
+            let r = plugins::lint_and_fix(p, target, &source, reg, &settings, types);
             fixed_total += r.fixes_applied;
             if r.source != source {
                 changed.push((rel.clone(), r.source.clone()));
             }
             (r.source, r.diagnostics)
         } else {
-            let tree = hand.unwrap_or_else(|| syntax_api::parse(&source));
-            let d = plugins::lint_tree(p, rel, &full, &tree, reg, &settings, types);
+            let tree = hand.unwrap_or_else(|| syntax_api::parse(&source, Edition::LATEST));
+            let d = plugins::lint_tree(p, target, &tree, reg, &settings, types);
             (source, d)
         };
         log.append(&mut fake_types.log);
@@ -397,11 +444,11 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Builds a tree over the stand-in tokens of `source` from the indented spec described in
+/// Builds a tree over the lexer tokens of `source` from the indented spec described in
 /// the module docs.
 pub fn build_tree(source: &str, spec: &str) -> Result<Tree, String> {
     let names = kind_names();
-    let tokens = syntax_api::parse(source);
+    let tokens = syntax_api::parse(source, Edition::LATEST);
     let len = source.len() as u32;
     let tok_end = |i: usize| tokens.tok_start.get(i + 1).copied().unwrap_or(len);
     let mut tree = Tree {

@@ -1,7 +1,7 @@
 rules:
-  local/no-expect group=restriction fixable=fix types=false default=warn
-  local/too-many-calls group=style fixable=- types=false default=warn
-  local/clone-type group=suspicious fixable=- types=true default=warn
+  local/no-expect group=restriction fixable=fix types=false default=off
+  local/too-many-calls group=style fixable=- types=false default=off
+  local/clone-type group=suspicious fixable=- types=true default=off
 report:
 src/main.rs:1:1: warning[local/too-many-calls]: 2 method calls (entered 2) in src/main.rs; max is 1
 src/main.rs:3:13: warning[local/clone-type]: type Fake<`größe`>, Clone: holds

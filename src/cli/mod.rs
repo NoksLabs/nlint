@@ -1,7 +1,8 @@
 //! Command-line entry point. Argument parsing is hand-written (no crates).
 
-mod check;
+pub(crate) mod check;
 mod dev;
+mod upgrade;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -15,7 +16,7 @@ Commands:
   fix        Lint files and apply safe fixes (same as check --fix)
   init       Create nlint.json and nlint.d.ts
   upgrade    Replace this binary with the latest release
-  dev        Developer tools (dev json|glob|config|directives|check|types ...)
+  dev        Developer tools (dev json|glob|config|directives|check|types|parse|upgrade|plugins ...)
 
 Options:
   -h, --help     Print help
@@ -44,6 +45,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> u8 {
         "fix" => check::main(&args[1..], true),
         "init" => crate::host::init_main(&args[1..]),
         "dev" => run_dev(&args[1..]),
+        "upgrade" => upgrade::main(&args[1..]),
         cmd if SUBCOMMANDS.contains(&cmd) => {
             eprintln!("nlint: `{cmd}` is not implemented yet");
             2
@@ -65,14 +67,17 @@ fn run_dev(args: &[String]) -> u8 {
         Some("directives") => dev::directives(rest),
         Some("check") => dev::check(rest),
         Some("types") => crate::types::dev::run(rest),
+        Some("upgrade") => upgrade::dev(rest),
+        Some("parse") => crate::syntax::dev::run(rest),
         Some("plugins") => crate::host::dev::run(rest),
-        // `dev parse` (M1) goes here.
         Some(other) => {
             eprintln!("nlint: unknown dev command `{other}`");
             2
         }
         None => {
-            eprintln!("usage: nlint dev <json|glob|config|directives|check|types> ...");
+            eprintln!(
+                "usage: nlint dev <json|glob|config|directives|check|types|parse|upgrade|plugins> ..."
+            );
             2
         }
     }

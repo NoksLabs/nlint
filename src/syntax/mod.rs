@@ -1,10 +1,70 @@
-//! Lexer, parser and flat lossless CST. Implemented in M1.
+//! Lexer, parser and flat lossless CST.
 //!
-//! Kind names follow rust-analyzer's `SyntaxKind` exactly.
+//! The pipeline is: [`lexer::lex`] (our own lexer) → parser input with joint bits → the grammar
+//! ported from rust-analyzer produces events → events become steps → trivia are attached and a
+//! flat [`Tree`] is built. Kind names follow rust-analyzer's `SyntaxKind` exactly, so our dump
+//! can be compared with rust-analyzer's `test_data/*.rast` files.
+//!
+//! Macro calls from a fixed std list get a second parse of their arguments in the
+//! [`Overlay`]; the main tree stays identical to rust-analyzer's.
 
-/// A token or node kind. Values are assigned by the M1 kind table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+mod build;
+pub mod dev;
+pub mod dump;
+mod edition;
+mod event;
+// The ported grammar keeps upstream's prefix and macro entry points; the pattern compiler (M3)
+// is expected to use them.
+#[allow(dead_code)]
+mod grammar;
+mod input;
+mod kinds;
+pub mod lexer;
+mod overlay;
+mod parser;
+mod token_set;
+mod tree;
+#[rustfmt::skip]
+mod unicode;
+
+pub use edition::{Edition, edition_for_file};
+pub use kinds::SyntaxKind;
+pub use overlay::{CallSite, MACROS, MacroArgs, Overlay, Shape};
+pub use tree::{Children, Element};
+
+/// A token or node kind: the value of a [`SyntaxKind`].
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Kind(pub u16);
+
+impl Kind {
+    /// The [`SyntaxKind`] with this value, if it is in range.
+    pub fn syntax_kind(self) -> Option<SyntaxKind> {
+        SyntaxKind::from_raw(self.0)
+    }
+
+    /// rust-analyzer's name for this kind (`METHOD_CALL_EXPR`), or `"?"` if out of range.
+    pub fn name(self) -> &'static str {
+        self.syntax_kind().map_or("?", SyntaxKind::name)
+    }
+}
+
+impl From<SyntaxKind> for Kind {
+    fn from(kind: SyntaxKind) -> Kind {
+        Kind(kind as u16)
+    }
+}
+
+impl PartialEq<SyntaxKind> for Kind {
+    fn eq(&self, other: &SyntaxKind) -> bool {
+        self.0 == *other as u16
+    }
+}
+
+impl std::fmt::Debug for Kind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
 
 /// Index of a node in [`Tree`]'s node columns (pre-order).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -21,7 +81,11 @@ pub const NO_PARENT: u32 = u32::MAX;
 /// A flat, lossless syntax tree stored as columns.
 ///
 /// Token `i` covers `tok_start[i]..tok_start[i + 1]` (or `..source.len()` for the last one),
-/// in UTF-8 bytes. Trivia (whitespace, comments) are tokens.
+/// in UTF-8 bytes. Trivia (whitespace, comments) are tokens. Every byte of `source` belongs to
+/// exactly one token, so concatenating the tokens gives the source back.
+///
+/// A node owns tokens `node_first_tok..=node_last_tok`. A node without tokens (rare, only after
+/// errors) has `node_last_tok == node_first_tok.wrapping_sub(1)`; use [`Tree::node_tokens`].
 #[derive(Clone, Debug, Default)]
 pub struct Tree {
     pub source: String,
@@ -63,5 +127,35 @@ impl NodeIndex {
         self.present
             .get(k / 64)
             .is_some_and(|word| word & (1 << (k % 64)) != 0)
+    }
+}
+
+/// A lexer or parser error at a byte offset.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyntaxError {
+    pub offset: u32,
+    pub message: String,
+}
+
+/// The result of [`parse`]: the tree, the errors in rust-analyzer's order (parser errors, then
+/// lexer errors) and the macro overlay.
+#[derive(Clone, Debug, Default)]
+pub struct Parse {
+    pub tree: Tree,
+    pub errors: Vec<SyntaxError>,
+    pub overlay: Overlay,
+}
+
+/// Parses a whole source file.
+pub fn parse(source: impl Into<String>, edition: Edition) -> Parse {
+    let source = source.into();
+    let lexed = lexer::lex(&source, edition);
+    let (mut tree, errors) = tree::build_source_file(source, &lexed, edition);
+    let overlay = overlay::build(&tree, &lexed, edition);
+    tree.source.shrink_to_fit();
+    Parse {
+        tree,
+        errors,
+        overlay,
     }
 }
