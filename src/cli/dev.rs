@@ -113,7 +113,8 @@ fn render_config(src: &str) -> String {
         Ok(c) => c,
         Err(e) => return format!("error: {e}\n"),
     };
-    let registry = Registry::builtin();
+    let mut registry = Registry::builtin();
+    registry.add_patterns(&config.patterns);
     let mut out = String::new();
     out.push_str(&format!("plugins: {:?}\n", config.plugins));
     if let Some(t) = &config.types {

@@ -1,0 +1,9 @@
+// Target attributes are skipped unless the pattern has attributes.
+fn $F() { $$$ }
+---
+#[test]
+fn a() { x.unwrap(); }
+#[inline]
+#[must_use]
+fn b() {}
+pub fn c() {}

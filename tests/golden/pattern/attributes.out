@@ -1,0 +1,6 @@
+pattern `fn $F() { $$$ }`: statement, FN
+1:1-2:23 main FN `#[test]\nfn a() { x.unwrap(); }`
+  $F = `a`
+3:1-5:10 main FN `#[inline]\n#[must_use]\nfn b() {}`
+  $F = `b`
+2 matches

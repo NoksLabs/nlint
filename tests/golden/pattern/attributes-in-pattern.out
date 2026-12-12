@@ -1,0 +1,4 @@
+pattern `#[test] fn $F() { $$$ }`: statement, FN
+1:1-2:10 main FN `#[test]\nfn a() {}`
+  $F = `a`
+1 match

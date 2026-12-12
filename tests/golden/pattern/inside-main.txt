@@ -1,0 +1,15 @@
+{
+  "pattern": "$X.unwrap()",
+  "inside": { "pattern": "fn main() { $$$ }", "stopBy": "end" }
+}
+---
+fn main() {
+    let a = first.unwrap();
+    if ok {
+        assert_eq!(second.unwrap(), 1);
+    }
+}
+
+fn helper() {
+    third.unwrap();
+}

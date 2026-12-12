@@ -1,0 +1,7 @@
+#[test] fn $F() { $$$ }
+---
+#[test]
+fn a() {}
+#[inline]
+fn b() {}
+fn c() {}

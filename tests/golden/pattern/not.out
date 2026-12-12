@@ -1,0 +1,6 @@
+pattern `$X.unwrap()`: expression, METHOD_CALL_EXPR
+not:
+  pattern `self.unwrap()`: expression, METHOD_CALL_EXPR
+4:9-4:23 main METHOD_CALL_EXPR `other.unwrap()`
+  $X = `other`
+1 match

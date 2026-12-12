@@ -1,0 +1,8 @@
+// Unknown macros keep raw token trees; a metavariable matches one token there.
+my_macro!($A + 1)
+---
+fn main() {
+    my_macro!(x + 1);
+    my_macro!(x + 2);
+    my_macro!(a.b + 1);
+}

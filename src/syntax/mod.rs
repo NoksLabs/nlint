@@ -146,6 +146,79 @@ pub struct Parse {
     pub overlay: Overlay,
 }
 
+/// Which grammar entry parsed a pattern (tried in this order by [`parse_pattern`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PatternEntry {
+    Expr,
+    Stmt,
+    Item,
+    Type,
+}
+
+impl PatternEntry {
+    pub const ALL: [PatternEntry; 4] = [
+        PatternEntry::Expr,
+        PatternEntry::Stmt,
+        PatternEntry::Item,
+        PatternEntry::Type,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            PatternEntry::Expr => "expression",
+            PatternEntry::Stmt => "statement",
+            PatternEntry::Item => "item",
+            PatternEntry::Type => "type",
+        }
+    }
+}
+
+/// Parses pattern text: `$NAME`/`$$$NAME`/`$_`/`$$$` are lexed as identifiers, and the
+/// expression, statement, item and type entries are tried in that order. The first entry that
+/// consumes everything without errors wins; the tree's root is a `SOURCE_FILE` wrapper around
+/// the pattern node. On failure, returns the error of the entry that got furthest.
+pub fn parse_pattern(text: &str, edition: Edition) -> Result<(Parse, PatternEntry), SyntaxError> {
+    let lexed = lexer::lex_pattern(text, edition);
+    if let Some((tok, msg)) = lexed.errors.first() {
+        return Err(SyntaxError {
+            offset: lexed.start[*tok as usize],
+            message: msg.clone(),
+        });
+    }
+    let mut best: Option<SyntaxError> = None;
+    for entry in PatternEntry::ALL {
+        let f: fn(&mut parser::Parser<'_>) = match entry {
+            PatternEntry::Expr => grammar::entry::overlay::pattern_expr,
+            PatternEntry::Stmt => grammar::entry::overlay::pattern_stmt,
+            PatternEntry::Item => grammar::entry::overlay::pattern_item,
+            PatternEntry::Type => grammar::entry::overlay::pattern_type,
+        };
+        let (tree, errors) = tree::build_with_entry(text.to_string(), &lexed, edition, f);
+        match errors.into_iter().next() {
+            None => {
+                let overlay = overlay::build(&tree, &lexed, edition);
+                return Ok((
+                    Parse {
+                        tree,
+                        errors: Vec::new(),
+                        overlay,
+                    },
+                    entry,
+                ));
+            }
+            Some(e) => {
+                if best.as_ref().is_none_or(|b| e.offset > b.offset) {
+                    best = Some(e);
+                }
+            }
+        }
+    }
+    Err(best.unwrap_or(SyntaxError {
+        offset: 0,
+        message: "empty pattern".into(),
+    }))
+}
+
 /// Parses a whole source file.
 pub fn parse(source: impl Into<String>, edition: Edition) -> Parse {
     let source = source.into();

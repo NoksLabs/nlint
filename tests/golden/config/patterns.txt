@@ -1,0 +1,10 @@
+{
+  "rules": { "local/lib-only": "error" },
+  "patterns": [
+    { "id": "local/lib-only", "pattern": "$X.unwrap()", "files": ["src/**"] },
+    { "id": "local/everywhere", "kind": "MACRO_CALL", "severity": "error" }
+  ]
+}
+---
+src/lib.rs
+tests/it.rs

@@ -1,0 +1,9 @@
+{
+  "patterns": [
+    { "id": "local/ok", "pattern": "$X.unwrap()" },
+    {
+      "id": "local/broken",
+      "pattern": "\"x\".len() + foo(, $A)"
+    }
+  ]
+}

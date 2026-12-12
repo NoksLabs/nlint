@@ -1,0 +1,9 @@
+assert_eq!($A, $B)
+---
+fn main() {
+    assert_eq!(x.unwrap(), 1);
+    assert_eq!(a, b, "message");
+    assert_eq!(v, vec![1, 2]);
+    assert_ne!(x, 1);
+    debug_assert_eq!(p, q);
+}

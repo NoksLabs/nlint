@@ -273,32 +273,32 @@ pub fn lint(
     settings: &Settings,
     types: &mut Types,
 ) -> Vec<Reported> {
-    let tree = syntax_api::parse(source, file.edition);
-    lint_tree(plugins, file, &tree, registry, settings, types)
+    let parse = syntax_api::parse_full(source, file.edition);
+    lint_tree(plugins, file, &parse, registry, settings, types)
 }
 
-/// [`lint`] over an already parsed tree.
+/// [`lint`] over an already parsed file (the overlay is used by pattern rules).
 pub fn lint_tree(
     plugins: Option<&mut Plugins>,
     file: FileRef<'_>,
-    tree: &Tree,
+    parse: &syntax_api::Parse,
     registry: &Registry,
     settings: &Settings,
     types: &mut Types,
 ) -> Vec<Reported> {
-    lint_inner(plugins, file, tree, registry, settings, types, true)
+    lint_inner(plugins, file, parse, registry, settings, types, true)
 }
 
 fn lint_inner(
     plugins: Option<&mut Plugins>,
     file: FileRef<'_>,
-    tree: &Tree,
+    parse: &syntax_api::Parse,
     registry: &Registry,
     settings: &Settings,
     types: &mut Types,
     with_types: bool,
 ) -> Vec<Reported> {
-    super::lint_tree(tree, registry, settings, |tree, _| match plugins {
+    super::lint_tree(parse, registry, settings, |tree, _| match plugins {
         Some(p) => run_plugins(p, file, tree, registry, settings, types, with_types),
         None => Vec::new(),
     })
@@ -318,10 +318,10 @@ pub fn lint_and_fix(
     types: &mut Types,
 ) -> Fixed {
     super::fix_loop(source, |text| {
-        let tree = syntax_api::parse(text, file.edition);
+        let parse = syntax_api::parse_full(text, file.edition);
         let on_disk = text == source;
         let p = plugins.as_deref_mut();
-        lint_inner(p, file, &tree, registry, settings, types, on_disk)
+        lint_inner(p, file, &parse, registry, settings, types, on_disk)
     })
 }
 

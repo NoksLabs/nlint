@@ -1,0 +1,6 @@
+pattern `Box<dyn $T>`: type, PATH_TYPE
+2:8-2:22 main PATH_TYPE `Box<dyn Error>`
+  $T = `Error`
+5:13-5:26 main PATH_TYPE `Box<dyn Fn()>`
+  $T = `Fn()`
+2 matches

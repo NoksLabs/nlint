@@ -1,0 +1,9 @@
+// unwrap calls whose receiver is not `self`.
+{ "pattern": "$X.unwrap()", "not": { "pattern": "self.unwrap()" } }
+---
+impl T {
+    fn f(&self) {
+        self.unwrap();
+        other.unwrap();
+    }
+}

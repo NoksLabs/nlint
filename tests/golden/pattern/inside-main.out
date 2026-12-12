@@ -1,0 +1,8 @@
+pattern `$X.unwrap()`: expression, METHOD_CALL_EXPR
+inside (stopBy end):
+  pattern `fn main() { $$$ }`: statement, FN
+2:13-2:27 main METHOD_CALL_EXPR `first.unwrap()`
+  $X = `first`
+4:20-4:35 overlay assert_eq! METHOD_CALL_EXPR `second.unwrap()`
+  $X = `second`
+2 matches

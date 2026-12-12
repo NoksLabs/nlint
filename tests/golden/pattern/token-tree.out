@@ -1,0 +1,4 @@
+pattern `my_macro!($A + 1)`: expression, MACRO_EXPR
+2:5-2:21 main MACRO_EXPR `my_macro!(x + 1)`
+  $A = `x`
+1 match

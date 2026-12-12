@@ -168,23 +168,33 @@ pub fn lint(
     registry: &Registry,
     settings: &Settings,
 ) -> Vec<Reported> {
-    let tree = syntax_api::parse(source, edition);
-    lint_tree(&tree, registry, settings, |_, _| Vec::new())
+    let parse = syntax_api::parse_full(source, edition);
+    lint_tree(&parse, registry, settings, |_, _| Vec::new())
 }
 
-/// [`lint`] over a parsed tree, adding the diagnostics of `extra` (plugin rules) before
-/// directives are applied.
+/// [`lint`] over a parsed file, adding the diagnostics of `extra` (plugin rules) before
+/// directives are applied. Pattern rules also match in `parse.overlay` (macro arguments).
 pub fn lint_tree(
-    tree: &syntax_api::Tree,
+    parse: &syntax_api::Parse,
     registry: &Registry,
     settings: &Settings,
     extra: impl FnOnce(&syntax_api::Tree, &syntax_api::NodeIndex) -> Vec<Reported>,
 ) -> Vec<Reported> {
+    let tree = &parse.tree;
     let (source, index) = (tree.source.as_str(), syntax_api::index(tree));
     let mut raw = Vec::new();
     for rule in &registry.rules {
-        let rules::Check::Node(check) = rule.check else {
-            continue;
+        let check = match rule.check {
+            rules::Check::Node(check) => check,
+            rules::Check::Pattern(i) => {
+                let severity = settings.severity(registry, &rule.meta.name);
+                if severity != Severity::Off {
+                    let found = crate::pattern::lint(&registry.patterns[i as usize], parse, &index);
+                    raw.extend(found.into_iter().map(|d| (d, severity)));
+                }
+                continue;
+            }
+            _ => continue,
         };
         let severity = settings.severity(registry, &rule.meta.name);
         if severity == Severity::Off || !rule.meta.kinds.iter().any(|&k| index.is_present(k)) {

@@ -2,7 +2,7 @@
   // JSONC: comments and trailing commas are allowed.
   "$schema": "./nlint.schema.json",
   "plugins": ["./plugins/local.ts"],
-  "types": { "rustAnalyzer": "auto" },
+  "types": "rust-analyzer",
   "rules": {
     "nlint/unwrap-used": "error",
     "nlint/dbg-macro": ["error", { "allowInTests": true }],

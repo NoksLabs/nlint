@@ -1,0 +1,8 @@
+// Plugin, flow and pattern rules in one run.
+{
+  "plugins": ["./calls.ts"],
+  "rules": { "calls/all": "warn", "nlint/flow-demo-map-unwrap": "warn" },
+  "patterns": [
+    { "id": "local/unwrap", "pattern": "$X.unwrap()", "message": "pattern: unwrap on `$X`" }
+  ]
+}

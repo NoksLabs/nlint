@@ -419,8 +419,11 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
             }
             (r.source, r.diagnostics)
         } else {
-            let tree = hand.unwrap_or_else(|| syntax_api::parse(&source, Edition::LATEST));
-            let d = plugins::lint_tree(p, target, &tree, reg, &settings, types);
+            let parse = match hand {
+                Some(tree) => syntax_api::without_overlay(tree),
+                None => syntax_api::parse_full(&source, Edition::LATEST),
+            };
+            let d = plugins::lint_tree(p, target, &parse, reg, &settings, types);
             (source, d)
         };
         if !diags.is_empty() {

@@ -1,0 +1,12 @@
+$X.unwrap()
+---
+fn main() {
+    let a = opt.unwrap();
+    let b = opt /* gap */ . unwrap ( );
+    let c = cfg.get("k").unwrap().unwrap();
+    let d = opt.unwrap_or(0);
+    let e = opt.unwrap::<u8>();
+    assert_eq!(x.unwrap(), 1);
+    assert!(vec![y.unwrap()].is_empty());
+    my_macro!(z.unwrap());
+}

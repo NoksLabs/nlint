@@ -1,0 +1,4 @@
+plugins: []
+types: "none"
+ignore: []
+src/lib.rs: unused-directive=warn unknown-rule=warn deprecated-rule=warn nlint/unwrap-used=off nlint/dbg-macro=warn nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off

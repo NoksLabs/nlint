@@ -1,0 +1,1 @@
+error: `rule.inside.field`: `field` is not supported yet (nlint's syntax tree has no field names); use `kind` or a more specific `pattern`

@@ -1,0 +1,6 @@
+{ "pattern": "let $P: Option<$T> = $E;", "has": { "kind": "PATH_TYPE", "stopBy": "end" } }
+---
+fn main() {
+    let a: Option<u8> = None;
+    let b = None;
+}

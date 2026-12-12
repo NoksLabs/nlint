@@ -1,5 +1,5 @@
 plugins: ["./plugins/local.ts"]
-types: {"rustAnalyzer":"auto"}
+types: "rust-analyzer"
 rule nlint/unwrap-used = error
 rule nlint/dbg-macro = error {"allowInTests":true}
 rule unused-directive = error

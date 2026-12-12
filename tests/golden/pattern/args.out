@@ -1,0 +1,10 @@
+pattern `foo($$$ARGS)`: expression, CALL_EXPR
+2:5-2:10 main CALL_EXPR `foo()`
+  $ARGS = ``
+3:5-3:11 main CALL_EXPR `foo(1)`
+  $ARGS = `1`
+4:5-4:21 main CALL_EXPR `foo(a, b.c(), 3)`
+  $ARGS = `a, b.c(), 3`
+7:20-7:29 overlay println! CALL_EXPR `foo(2, 3)`
+  $ARGS = `2, 3`
+4 matches

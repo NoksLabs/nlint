@@ -159,7 +159,11 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
         ..crate::host::Options::default()
     };
     // A plugin that cannot be loaded is a setup error, like a bad config: nothing is linted.
-    let loaded = match plugins::load(&config, &base, Registry::builtin(), &host) {
+    // Pattern rules are registered before the plugins, so plugin rule names are checked
+    // against them too.
+    let mut builtin = Registry::builtin();
+    builtin.add_patterns(&config.patterns);
+    let loaded = match plugins::load(&config, &base, builtin, &host) {
         Ok(l) => l,
         Err(e) => {
             for line in e.lines() {

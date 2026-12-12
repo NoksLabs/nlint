@@ -1,0 +1,8 @@
+// Without stopBy, `has` looks at direct children only.
+{ "kind": "CALL_EXPR", "has": { "kind": "ARG_LIST", "has": { "kind": "LITERAL" } } }
+---
+fn main() {
+    f(1);
+    f(x);
+    f(g(1));
+}

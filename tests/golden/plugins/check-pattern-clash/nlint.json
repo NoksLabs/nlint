@@ -1,0 +1,5 @@
+// A pattern id that a plugin rule also uses.
+{
+  "plugins": ["./calls.ts"],
+  "patterns": [{ "id": "calls/all", "pattern": "$X.unwrap()" }]
+}

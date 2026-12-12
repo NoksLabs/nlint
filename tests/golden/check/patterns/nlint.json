@@ -1,0 +1,27 @@
+{
+  "rules": { "local/test-unwrap": "error" },
+  "overrides": [{ "files": ["src/quiet.rs"], "rules": { "local/no-unwrap": "off" } }],
+  "patterns": [
+    {
+      "id": "local/no-unwrap",
+      "pattern": "$X.unwrap()",
+      "message": "`$X` may be empty; handle it instead of unwrapping",
+      "severity": "warn",
+      "not": { "inside": { "pattern": "fn main() { $$$ }", "stopBy": "end" } },
+      "files": ["src/**"]
+    },
+    {
+      // Off by default here, turned on by `rules` above.
+      "id": "local/test-unwrap",
+      "pattern": "$X.unwrap()",
+      "severity": "off",
+      "files": ["tests/**"]
+    },
+    {
+      "id": "local/self-compare",
+      "pattern": "$A == $A",
+      "message": "`$A` compared with itself",
+      "severity": "error"
+    }
+  ]
+}

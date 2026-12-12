@@ -1,0 +1,7 @@
+Box<dyn $T>
+---
+struct S {
+    a: Box<dyn Error>,
+    b: Box<u8>,
+}
+fn f(x: Vec<Box<dyn Fn()>>) {}

@@ -107,3 +107,38 @@ fn close_delimiter(p: &mut Parser<'_>, close: SyntaxKind) {
         }
     }
 }
+
+// Entries for pattern rules (`crate::pattern`): one construct inside a `SOURCE_FILE` wrapper,
+// built on the prefix entry points. Leftover tokens are an error, so the caller can try the
+// next entry.
+
+fn pattern_wrapper(p: &mut Parser<'_>, inner: fn(&mut Parser<'_>)) {
+    let m = p.start();
+    inner(p);
+    if !p.at(EOF) {
+        p.error("unexpected tokens after the pattern");
+        while !p.at(EOF) {
+            p.bump_any();
+        }
+    }
+    m.complete(p, SOURCE_FILE);
+}
+
+pub(crate) fn pattern_expr(p: &mut Parser<'_>) {
+    pattern_wrapper(p, super::entry::prefix::expr);
+}
+
+/// Like `prefix::stmt`, but a trailing `;` is allowed (`let $X = $Y;`).
+pub(crate) fn pattern_stmt(p: &mut Parser<'_>) {
+    pattern_wrapper(p, |p| {
+        expressions::stmt(p, expressions::Semicolon::Optional)
+    });
+}
+
+pub(crate) fn pattern_item(p: &mut Parser<'_>) {
+    pattern_wrapper(p, super::entry::prefix::item);
+}
+
+pub(crate) fn pattern_type(p: &mut Parser<'_>) {
+    pattern_wrapper(p, super::entry::prefix::ty);
+}

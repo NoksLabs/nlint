@@ -1,0 +1,1 @@
+error: `rule.kind`: unknown node kind `FUNCTION_ITEM` (use rust-analyzer's names, such as `FN`, `METHOD_CALL_EXPR` or `MACRO_CALL`)

@@ -103,6 +103,10 @@ fn param(p: &mut Parser<'_>, m: Marker, flavor: Flavor) {
 
         // test fn_def_param
         // fn foo(..., (x, y): (i32, i32)) {}
+        // nlint: in a pattern, `fn $F($$$PARAMS)` takes any parameters.
+        Flavor::FnDef if p.at_contextual_kw(DOLLAR) && matches!(p.nth(1), T![,] | T![')']) => {
+            patterns::pattern(p);
+        }
         Flavor::FnDef => {
             patterns::pattern(p);
             if !variadic_param(p) {

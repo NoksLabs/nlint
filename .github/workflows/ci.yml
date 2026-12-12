@@ -53,6 +53,8 @@ jobs:
           cargo run --locked --quiet -- dev check --golden tests/golden/check
       - name: Golden tests (syntax)
         run: cargo run --locked --quiet -- dev parse --golden tests/golden/syntax
+      - name: Golden tests (pattern)
+        run: cargo run --locked --quiet -- dev pattern --golden tests/golden/pattern
       - name: rust-analyzer test_data pin
         id: ra-pin
         run: echo "commit=$(bash scripts/fetch-ra-testdata.sh --print-commit)" >> "$GITHUB_OUTPUT"

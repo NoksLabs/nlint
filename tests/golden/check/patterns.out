@@ -1,0 +1,7 @@
+$ nlint check
+src/lib.rs:2:13: warning[local/no-unwrap]: `s.parse::<u32>()` may be empty; handle it instead of unwrapping
+src/lib.rs:3:16: warning[local/no-unwrap]: `lookup(n)` may be empty; handle it instead of unwrapping
+src/lib.rs:6:8: error[local/self-compare]: `n` compared with itself
+tests/it.rs:2:10: error[local/test-unwrap]: matches `setup().unwrap()`
+4 problems (2 errors, 2 warnings)
+exit: 1

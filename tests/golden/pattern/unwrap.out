@@ -1,0 +1,14 @@
+pattern `$X.unwrap()`: expression, METHOD_CALL_EXPR
+2:13-2:25 main METHOD_CALL_EXPR `opt.unwrap()`
+  $X = `opt`
+3:13-3:39 main METHOD_CALL_EXPR `opt /* gap */ . unwrap ( )`
+  $X = `opt`
+4:13-4:43 main METHOD_CALL_EXPR `cfg.get("k").unwrap().unwrap()`
+  $X = `cfg.get("k").unwrap()`
+4:13-4:34 main METHOD_CALL_EXPR `cfg.get("k").unwrap()`
+  $X = `cfg.get("k")`
+7:16-7:26 overlay assert_eq! METHOD_CALL_EXPR `x.unwrap()`
+  $X = `x`
+8:18-8:28 overlay vec! METHOD_CALL_EXPR `y.unwrap()`
+  $X = `y`
+6 matches

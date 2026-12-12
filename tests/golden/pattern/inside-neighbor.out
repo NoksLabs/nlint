@@ -1,0 +1,6 @@
+pattern `$X.unwrap()`: expression, METHOD_CALL_EXPR
+inside (stopBy neighbor):
+  kind LET_STMT
+2:13-2:27 main METHOD_CALL_EXPR `first.unwrap()`
+  $X = `first`
+1 match

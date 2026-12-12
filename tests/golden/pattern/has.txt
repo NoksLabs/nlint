@@ -1,0 +1,16 @@
+{
+  "kind": "FN",
+  "has": { "pattern": "$X.unwrap()", "stopBy": "end" }
+}
+---
+fn uses() {
+    if ok { a.unwrap(); }
+}
+
+fn clean() -> u8 {
+    1
+}
+
+fn in_macro() {
+    assert!(b.unwrap());
+}

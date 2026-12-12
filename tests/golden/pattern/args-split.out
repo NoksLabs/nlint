@@ -1,0 +1,6 @@
+pattern `foo($FIRST, $$$REST, $LAST)`: expression, CALL_EXPR
+4:5-4:20 main CALL_EXPR `foo(1, 2, 3, 4)`
+  $FIRST = `1`
+  $REST = `2, 3`
+  $LAST = `4`
+1 match
