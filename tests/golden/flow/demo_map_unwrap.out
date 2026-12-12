@@ -1,0 +1,17 @@
+flow 4:13 `opt.map(f).unwrap()`
+  subject `opt` 207..210
+  method `map` (`f`) 211..217
+  method `unwrap` () 218..226
+flow 5:13 `Option::map(opt, f).unwrap()`
+  subject `opt` 252..255
+  path `Option::map` (`f`) 240..259
+  method `unwrap` () 260..268
+flow 6:13 `unwrap(map(opt, f))`
+  subject `opt` 293..296
+  call `map` (`f`) 289..300
+  call `unwrap` () 282..301
+flow 8:13 `opt.map(f).filter(|v| *v > 0).unwrap()`
+  subject `opt` 355..358
+  method `map` (`f`) 359..365
+  method `filter` (`|v| *v > 0`) 366..384
+  method `unwrap` () 385..393

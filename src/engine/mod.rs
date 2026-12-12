@@ -7,6 +7,7 @@
 
 pub mod directives;
 pub mod fixer;
+pub mod flow_rules;
 pub mod output;
 pub mod plugins;
 pub mod rules;

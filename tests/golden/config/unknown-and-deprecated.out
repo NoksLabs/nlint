@@ -9,4 +9,4 @@ nlint.json:3:66: warning[deprecated-rule]: rule `nlint/unimplemented-macro` is d
 nlint.json:7:5: warning[deprecated-rule]: rule `nlint/unimplemented-macro` is deprecated; use `nlint/todo-macro`
 nlint.json:8:5: error[unknown-rule]: unknown rule `nlint/no-such-rule`
 4 problems (2 errors, 2 warnings)
-tests/a.rs: unused-directive=warn unknown-rule=error deprecated-rule=warn nlint/unwrap-used=off nlint/dbg-macro=warn nlint/todo-macro=warn
+tests/a.rs: unused-directive=warn unknown-rule=error deprecated-rule=warn nlint/unwrap-used=off nlint/dbg-macro=warn nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off

@@ -74,6 +74,10 @@ jobs:
         run: |
           cargo build --locked
           sh tests/golden/install/install-sh.sh target/debug/nlint
+      - name: Golden tests (flow)
+        run: |
+          cargo run --locked --quiet -- dev flow --golden tests/golden/flow
+          cargo run --locked --quiet -- dev check --golden tests/golden/flow/check
       - name: Golden tests (plugins)
         run: cargo run --locked --quiet -- dev plugins --golden tests/golden/plugins
       - name: Plugins refuse an old Node

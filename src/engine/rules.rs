@@ -105,6 +105,7 @@ impl Registry {
             meta: old,
             check: Check::Deprecated,
         });
+        r.rules.extend(super::flow_rules::rules());
         r
     }
 

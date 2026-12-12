@@ -1,0 +1,9 @@
+flow 12:5 `vec![x].len()`
+  subject `vec![x]` 380..387
+  method `len` () 388..393
+flow 13:5 `x.field.get()`
+  subject `x.field` 399..406
+  method `get` () 407..412
+flow 14:5 `x.items[0].get()`
+  subject `x.items[0]` 418..428
+  method `get` () 429..434
