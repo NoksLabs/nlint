@@ -37,6 +37,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> u8 {
             println!("nlint {VERSION}");
             0
         }
+        "dev" if args.get(1).is_some_and(|s| s == "parse") => crate::syntax::dev::run(&args[2..]),
         cmd if SUBCOMMANDS.contains(&cmd) => {
             eprintln!("nlint: `{cmd}` is not implemented yet");
             2

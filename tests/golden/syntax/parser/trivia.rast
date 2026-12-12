@@ -1,0 +1,71 @@
+SOURCE_FILE
+  DOC_COMMENT
+    INNER_DOC_COMMENT "//! Module docs stay with the file."
+  WHITESPACE "\n\n"
+  STRUCT
+    DOC_COMMENT
+      OUTER_DOC_COMMENT "/// Docs on the item"
+    WHITESPACE "\n"
+    COMMENT "// and a comment"
+    WHITESPACE "\n"
+    ATTR
+      POUND "#"
+      L_BRACK "["
+      TOKEN_TREE_META
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "derive"
+        TOKEN_TREE
+          L_PAREN "("
+          IDENT "Debug"
+          R_PAREN ")"
+      R_BRACK "]"
+    WHITESPACE "\n"
+    VISIBILITY
+      PUB_KW "pub"
+    WHITESPACE " "
+    STRUCT_KW "struct"
+    WHITESPACE " "
+    NAME
+      IDENT "S"
+    WHITESPACE " "
+    RECORD_FIELD_LIST
+      L_CURLY "{"
+      WHITESPACE " "
+      RECORD_FIELD
+        DOC_COMMENT
+          OUTER_DOC_COMMENT "/// field doc"
+        WHITESPACE "\n    "
+        VISIBILITY
+          PUB_KW "pub"
+        WHITESPACE " "
+        NAME
+          IDENT "a"
+        COLON ":"
+        WHITESPACE " "
+        PATH_TYPE
+          PATH
+            PATH_SEGMENT
+              NAME_REF
+                IDENT "u8"
+      COMMA ","
+      WHITESPACE " "
+      R_CURLY "}"
+  WHITESPACE "\n\n"
+  COMMENT "// detached comment"
+  WHITESPACE "\n\n"
+  FN
+    FN_KW "fn"
+    WHITESPACE " "
+    NAME
+      IDENT "g"
+    PARAM_LIST
+      L_PAREN "("
+      R_PAREN ")"
+    WHITESPACE " "
+    BLOCK_EXPR
+      STMT_LIST
+        L_CURLY "{"
+        R_CURLY "}"
+  WHITESPACE "\n"

@@ -1,0 +1,9 @@
+COMMENT "//@ edition: 2024"
+WHITESPACE "\n"
+FN_KW "k#fn"
+WHITESPACE " "
+GEN_KW "gen"
+WHITESPACE " "
+ERROR "#\"" error: Invalid string literal (reserved syntax)
+IDENT "x" error: unknown literal prefix
+STRING "\"# ##\n" error: Missing trailing `"` symbol to terminate the string literal

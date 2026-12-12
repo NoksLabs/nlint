@@ -1,0 +1,2 @@
+# Parser goldens are compared byte for byte; some cases need CRLF. Never convert line endings.
+* -text

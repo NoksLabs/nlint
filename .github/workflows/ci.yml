@@ -33,3 +33,19 @@ jobs:
         run: cargo build --locked
       - name: No dependencies
         run: bash scripts/check-no-deps.sh
+      - name: Golden tests (syntax)
+        run: cargo run --locked --quiet -- dev parse --golden tests/golden/syntax
+      - name: rust-analyzer test_data pin
+        id: ra-pin
+        run: echo "commit=$(bash scripts/fetch-ra-testdata.sh --print-commit)" >> "$GITHUB_OUTPUT"
+      - name: Cache rust-analyzer test_data
+        uses: actions/cache@v4
+        with:
+          path: target/ra-test-data
+          key: ra-test-data-${{ steps.ra-pin.outputs.commit }}
+      - name: Fetch rust-analyzer test_data
+        run: bash scripts/fetch-ra-testdata.sh
+      - name: rust-analyzer goldens (parser and lexer; error-recovery cases are reported only)
+        run: |
+          cargo run --locked --quiet -- dev parse --golden target/ra-test-data/parser
+          cargo run --locked --quiet -- dev parse --golden target/ra-test-data/lexer

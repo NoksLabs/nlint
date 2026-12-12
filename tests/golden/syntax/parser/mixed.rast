@@ -1,0 +1,222 @@
+SOURCE_FILE
+  FN
+    FN_KW "fn"
+    WHITESPACE " "
+    NAME
+      IDENT "f"
+    PARAM_LIST
+      L_PAREN "("
+      R_PAREN ")"
+    WHITESPACE " "
+    BLOCK_EXPR
+      STMT_LIST
+        L_CURLY "{"
+        WHITESPACE "\n    "
+        LET_STMT
+          LET_KW "let"
+          WHITESPACE " "
+          IDENT_PAT
+            NAME
+              IDENT "x"
+          WHITESPACE " "
+          EQ "="
+          WHITESPACE " "
+          MATCH_EXPR
+            MATCH_KW "match"
+            WHITESPACE " "
+            PATH_EXPR
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "y"
+            WHITESPACE " "
+            MATCH_ARM_LIST
+              L_CURLY "{"
+              WHITESPACE " "
+              MATCH_ARM
+                TUPLE_STRUCT_PAT
+                  PATH
+                    PATH_SEGMENT
+                      NAME_REF
+                        IDENT "Some"
+                  L_PAREN "("
+                  OR_PAT
+                    LITERAL_PAT
+                      LITERAL
+                        INT_NUMBER "1"
+                    WHITESPACE " "
+                    PIPE "|"
+                    WHITESPACE " "
+                    LITERAL_PAT
+                      LITERAL
+                        INT_NUMBER "2"
+                  R_PAREN ")"
+                WHITESPACE " "
+                MATCH_GUARD
+                  IF_KW "if"
+                  WHITESPACE " "
+                  PATH_EXPR
+                    PATH
+                      PATH_SEGMENT
+                        NAME_REF
+                          IDENT "z"
+                WHITESPACE " "
+                FAT_ARROW "=>"
+                WHITESPACE " "
+                LITERAL
+                  INT_NUMBER "3"
+                COMMA ","
+              WHITESPACE " "
+              MATCH_ARM
+                WILDCARD_PAT
+                  UNDERSCORE "_"
+                WHITESPACE " "
+                FAT_ARROW "=>"
+                WHITESPACE " "
+                LITERAL
+                  INT_NUMBER "4"
+              WHITESPACE " "
+              R_CURLY "}"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        LET_STMT
+          LET_KW "let"
+          WHITESPACE " "
+          IDENT_PAT
+            NAME
+              IDENT "t"
+          COLON ":"
+          WHITESPACE " "
+          IMPL_TRAIT_TYPE
+            IMPL_KW "impl"
+            WHITESPACE " "
+            TYPE_BOUND_LIST
+              TYPE_BOUND
+                PATH_TYPE
+                  PATH
+                    PATH_SEGMENT
+                      NAME_REF
+                        IDENT "Fn"
+                      PARENTHESIZED_ARG_LIST
+                        L_PAREN "("
+                        TYPE_ARG
+                          REF_TYPE
+                            AMP "&"
+                            PATH_TYPE
+                              PATH
+                                PATH_SEGMENT
+                                  NAME_REF
+                                    IDENT "str"
+                        R_PAREN ")"
+                      WHITESPACE " "
+                      RET_TYPE
+                        THIN_ARROW "->"
+                        WHITESPACE " "
+                        PATH_TYPE
+                          PATH
+                            PATH_SEGMENT
+                              NAME_REF
+                                IDENT "Result"
+                              GENERIC_ARG_LIST
+                                L_ANGLE "<"
+                                TYPE_ARG
+                                  TUPLE_TYPE
+                                    L_PAREN "("
+                                    R_PAREN ")"
+                                COMMA ","
+                                WHITESPACE " "
+                                TYPE_ARG
+                                  PATH_TYPE
+                                    PATH
+                                      PATH_SEGMENT
+                                        NAME_REF
+                                          IDENT "Box"
+                                        GENERIC_ARG_LIST
+                                          L_ANGLE "<"
+                                          TYPE_ARG
+                                            DYN_TRAIT_TYPE
+                                              DYN_KW "dyn"
+                                              WHITESPACE " "
+                                              TYPE_BOUND_LIST
+                                                TYPE_BOUND
+                                                  PATH_TYPE
+                                                    PATH
+                                                      PATH_SEGMENT
+                                                        NAME_REF
+                                                          IDENT "Error"
+                                                WHITESPACE " "
+                                                PLUS "+"
+                                                WHITESPACE " "
+                                                TYPE_BOUND
+                                                  PATH_TYPE
+                                                    PATH
+                                                      PATH_SEGMENT
+                                                        NAME_REF
+                                                          IDENT "Send"
+                                          R_ANGLE ">"
+                                R_ANGLE ">"
+          WHITESPACE " "
+          EQ "="
+          WHITESPACE " "
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "todo"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXTERN_BLOCK
+          UNSAFE_KW "unsafe"
+          WHITESPACE " "
+          ABI
+            EXTERN_KW "extern"
+            WHITESPACE " "
+            STRING "\"C\""
+          WHITESPACE " "
+          EXTERN_ITEM_LIST
+            L_CURLY "{"
+            WHITESPACE " "
+            FN
+              SAFE_KW "safe"
+              WHITESPACE " "
+              FN_KW "fn"
+              WHITESPACE " "
+              NAME
+                IDENT "g"
+              PARAM_LIST
+                L_PAREN "("
+                R_PAREN ")"
+              SEMICOLON ";"
+            WHITESPACE " "
+            R_CURLY "}"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          BLOCK_EXPR
+            ASYNC_KW "async"
+            WHITESPACE " "
+            MOVE_KW "move"
+            WHITESPACE " "
+            STMT_LIST
+              L_CURLY "{"
+              WHITESPACE " "
+              TRY_EXPR
+                AWAIT_EXPR
+                  PATH_EXPR
+                    PATH
+                      PATH_SEGMENT
+                        NAME_REF
+                          IDENT "x"
+                  DOT "."
+                  AWAIT_KW "await"
+                QUESTION "?"
+              WHITESPACE " "
+              R_CURLY "}"
+          SEMICOLON ";"
+        WHITESPACE "\n"
+        R_CURLY "}"
+  WHITESPACE "\n"
