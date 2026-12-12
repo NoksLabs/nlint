@@ -1,0 +1,12 @@
+{
+  "rules": {
+    "a": "warn",
+    "b": [
+      "x",
+      "y"
+    ]
+  },
+  "overrides": []
+}
+compact: {"rules":{"a":"warn","b":["x","y"]},"overrides":[]}
+kinds: object object string array string string array

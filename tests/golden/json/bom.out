@@ -1,0 +1,5 @@
+{
+  "bom": true
+}
+compact: {"bom":true}
+kinds: object boolean

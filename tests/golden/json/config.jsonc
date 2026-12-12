@@ -1,0 +1,9 @@
+// leading comment
+{
+  /* block
+     comment */ "rules": {
+    "a": "warn", // trailing
+    "b": ["x", "y",],
+  },
+  "overrides": [],
+}

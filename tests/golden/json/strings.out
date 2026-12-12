@@ -1,0 +1,13 @@
+[
+  "quote \" backslash \\ slash /",
+  "\b\f\n\r\t",
+  "\u0000\u001f",
+  "é 中",
+  "pair 😀",
+  "lone high � end",
+  "lone low � end",
+  "high then high ��",
+  "raw ü 😀"
+]
+compact: ["quote \" backslash \\ slash /","\b\f\n\r\t","\u0000\u001f","é 中","pair 😀","lone high � end","lone low � end","high then high ��","raw ü 😀"]
+kinds: array string string string string string string string string string

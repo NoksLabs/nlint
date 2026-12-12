@@ -33,3 +33,5 @@ jobs:
         run: cargo build --locked
       - name: No dependencies
         run: bash scripts/check-no-deps.sh
+      - name: Golden tests (json)
+        run: cargo run --locked --quiet -- dev json --golden tests/golden/json
