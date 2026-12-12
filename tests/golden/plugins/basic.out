@@ -13,6 +13,7 @@ src/main.rs:5:19: error[local/no-expect]: `expect("b")` on `größe`
   suggestion: parent is SourceFile
 4 problems (2 errors, 2 warnings), 2 fixable with --fix
 types:
+  src/main.rs: prefetch [typeOf 54..61, implements 54..61 ::core::clone::Clone, typeOf 159..166, implements 159..166 ::core::clone::Clone]
   src/main.rs: typeOf 54..61 -> Type("Fake<`größe`>")
   src/main.rs: implements 54..61 ::core::clone::Clone -> Holds
   src/main.rs: typeOf 159..166 -> Type("Fake<`größe`>")

@@ -1,0 +1,1 @@
+{ "plugins": ["./branch.ts"], "rules": { "branch/types": "warn", "branch/undeclared": "warn" } }

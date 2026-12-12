@@ -1,0 +1,3 @@
+$ nlint check
+stderr: nlint: nlint.json: `types`: expected "rust-analyzer" or "none"
+exit: 2

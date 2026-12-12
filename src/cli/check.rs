@@ -4,8 +4,14 @@
 //! Directories are walked in sorted order for `*.rs` files, skipping `ignore` globs and
 //! [`config::DEFAULT_IGNORE`]; explicitly named files are linted unless ignored.
 //!
+//! Types: `"types": "rust-analyzer" | "none"` in nlint.json (default `"none"`), overridden by
+//! `--types`. With rust-analyzer, the server is started for the workspace root (the nearest
+//! directory at or above the config directory whose `Cargo.toml` has `[workspace]`, else the
+//! config directory) the first time an enabled rule needs types. When types are off or not
+//! usable, type-aware rules are skipped with one note on stderr.
+//!
 //! Exit codes: 0 when no error-level diagnostics remain, 1 when some do, 2 on usage, config or
-//! I/O errors.
+//! I/O errors, and with `--require-types` when type-aware rules had to be skipped.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -18,8 +24,26 @@ use crate::engine::{Registry, Reported, Severity};
 
 pub const USAGE: &str = "\
 Usage: nlint check [PATHS...] [--fix] [--format text|json] [--config FILE] [--node PATH]
-       nlint fix   [PATHS...] [--format text|json] [--config FILE] [--node PATH]
+                   [--types rust-analyzer|none] [--rust-analyzer PATH] [--require-types]
+       nlint fix   [PATHS...] (same options)
 ";
+
+/// Where type information comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypesMode {
+    None,
+    RustAnalyzer,
+}
+
+impl TypesMode {
+    fn parse(s: &str) -> Option<TypesMode> {
+        match s {
+            "none" => Some(TypesMode::None),
+            "rust-analyzer" => Some(TypesMode::RustAnalyzer),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -35,6 +59,12 @@ pub struct Options {
     pub config: Option<String>,
     /// `--node`: the Node.js used for plugins.
     pub node: Option<String>,
+    /// `--types`: overrides `types` in nlint.json.
+    pub types: Option<TypesMode>,
+    /// `--rust-analyzer`: the rust-analyzer binary.
+    pub rust_analyzer: Option<String>,
+    /// `--require-types`: fail when type-aware rules would be skipped.
+    pub require_types: bool,
 }
 
 pub fn parse_args(args: &[String], fix: bool) -> Result<Options, String> {
@@ -44,6 +74,9 @@ pub fn parse_args(args: &[String], fix: bool) -> Result<Options, String> {
         format: Format::Text,
         config: None,
         node: None,
+        types: None,
+        rust_analyzer: None,
+        require_types: false,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -68,6 +101,15 @@ pub fn parse_args(args: &[String], fix: bool) -> Result<Options, String> {
             }
             "--config" | "-c" => o.config = Some(value("--config")?),
             "--node" => o.node = Some(value("--node")?),
+            "--types" => {
+                let v = value("--types")?;
+                o.types =
+                    Some(TypesMode::parse(&v).ok_or_else(|| {
+                        format!("unknown types backend `{v}` (rust-analyzer, none)")
+                    })?);
+            }
+            "--rust-analyzer" => o.rust_analyzer = Some(value("--rust-analyzer")?),
+            "--require-types" => o.require_types = true,
             "--" => o.paths.extend(it.by_ref().cloned()),
             f if f.starts_with('-') && f != "-" => return Err(format!("unknown option `{a}`")),
             _ => o.paths.push(a.clone()),
@@ -127,7 +169,13 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
         }
     };
     let (registry, mut plugin_host) = (loaded.registry, loaded.plugins);
-    let mut types = crate::types::NoTypes;
+    let mut types = match types_session(opts, &config, &base, cwd) {
+        Ok(t) => t,
+        Err(e) => {
+            err.push_str(&format!("nlint: {e}\n"));
+            return 2;
+        }
+    };
     let mut io_error = false;
 
     let mut files = Vec::new();
@@ -183,7 +231,7 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
         };
         let p = plugin_host.as_mut();
         if opts.fix {
-            let r = plugins::lint_and_fix(p, target, &source, &registry, &settings, &mut types);
+            let mut r = plugins::lint_and_fix(p, target, &source, &registry, &settings, &mut types);
             if r.source != source {
                 if let Err(e) = fs::write(file, &r.source) {
                     err.push_str(&format!("nlint: cannot write {shown}: {e}\n"));
@@ -191,6 +239,15 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
                     continue;
                 }
                 fixed += r.fixes_applied;
+                // Type-aware rules ran only on the old text (the backend reads the disk);
+                // lint the written text once more so that their diagnostics are current.
+                if types.started() {
+                    let p = plugin_host.as_mut();
+                    let prefetch = std::mem::replace(&mut types.prefetch, true);
+                    r.diagnostics =
+                        plugins::lint(p, target, &r.source, &registry, &settings, &mut types);
+                    types.prefetch = prefetch;
+                }
             }
             results.push((shown, r.source, r.diagnostics));
         } else {
@@ -217,13 +274,71 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
         .iter()
         .flat_map(|r| r.diagnostics)
         .any(|(_, s)| *s == Severity::Error);
-    if io_error {
+    if let Some(note) = types.note() {
+        err.push_str(&format!("nlint: note: {note}\n"));
+    }
+    let types_missing = opts.require_types && types.skipped() > 0;
+    if types_missing {
+        err.push_str("nlint: error: --require-types: type-aware rules could not run\n");
+    }
+    if io_error || types_missing {
         2
     } else if has_errors {
         1
     } else {
         0
     }
+}
+
+/// The type session for this run: `--types`, else `types` in the config, else none.
+fn types_session(
+    opts: &Options,
+    config: &Config,
+    base: &Path,
+    cwd: &Path,
+) -> Result<plugins::Types, String> {
+    let from_config = match &config.types {
+        None => None,
+        Some(v) => Some(v.as_str().and_then(TypesMode::parse).ok_or_else(|| {
+            format!(
+                "{}: `types`: expected \"rust-analyzer\" or \"none\"",
+                config
+                    .path
+                    .as_deref()
+                    .map_or(config::FILE_NAME.to_string(), |p| display(p, cwd))
+            )
+        })?),
+    };
+    let mode = opts.types.or(from_config).unwrap_or(TypesMode::None);
+    if mode == TypesMode::None {
+        return Ok(plugins::Types::off(
+            "types are off (set \"types\": \"rust-analyzer\" in nlint.json or pass \
+             --types rust-analyzer)",
+        ));
+    }
+    let root = workspace_root(base);
+    let ra = crate::types::Options {
+        binary: opts.rust_analyzer.as_ref().map(|p| cwd.join(p)),
+        ..crate::types::Options::default()
+    };
+    Ok(plugins::Types::lazy(move || {
+        Box::new(crate::types::RustAnalyzer::start(&root, &ra))
+    }))
+}
+
+/// The nearest directory at or above `base` whose `Cargo.toml` declares `[workspace]`, else
+/// `base`.
+fn workspace_root(base: &Path) -> PathBuf {
+    let base = std::path::absolute(base).unwrap_or_else(|_| base.to_path_buf());
+    for dir in base.ancestors() {
+        let Ok(text) = fs::read_to_string(dir.join("Cargo.toml")) else {
+            continue;
+        };
+        if text.lines().any(|l| l.trim() == "[workspace]") {
+            return dir.to_path_buf();
+        }
+    }
+    base
 }
 
 /// The config and the directory its globs are relative to.

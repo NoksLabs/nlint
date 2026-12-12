@@ -4,7 +4,7 @@
 //! `<case>.out`. The case's `args` file picks what runs (default `lint`):
 //!
 //! ```text
-//! lint [--fix] [--types none|fake] [--timeout-ms N]   (the timeout applies after startup)
+//! lint [--fix] [--types none|fake|unavailable] [--no-prefetch] [--timeout-ms N]   (the timeout applies after startup)
 //!     Loads nlint.json and its plugins, prints the plugin rules, lints every `*.rs` file
 //!     (sorted) and prints the report, the type queries the host made, and whether the host
 //!     process is gone afterwards. With `--fix`, also prints rewritten files.
@@ -29,11 +29,16 @@
 //!
 //! Node boundaries must fall on token boundaries of the lexer. Without a `.tree` file the real
 //! parser is used.
-//! `--types fake` answers `typeOf` with ``Fake<`text`>`` and `implements` with `holds` for
-//! traits ending in `Clone` and `notProven` otherwise.
+//! `--types fake` answers `typeOf` with ``Fake<`text`>`` (read from the file on disk) and
+//! `implements` with `holds` for traits ending in `Clone`, `Invalid` for traits ending in
+//! `Invalid` and `notProven` otherwise, logging every prefetch and query. `--types
+//! unavailable` is a backend that reports itself unavailable; the default `none` means types
+//! are off. `--no-prefetch` turns off the recording pass.
 
+use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 use super::{Options, check_version};
@@ -147,7 +152,7 @@ fn check_case(case: &Path, dir: &Path, cmd: &str, rest: &[&str]) -> Result<Strin
             let code = crate::cli::check::run(&opts, dir, &mut out, &mut err);
             result.push_str(&out);
             for line in err.lines() {
-                result.push_str(&format!("stderr: {line}\n"));
+                result.push_str(&format!("stderr: {}\n", stable(line, dir)));
             }
             result.push_str(&format!("exit: {code}\n"));
         }
@@ -165,6 +170,22 @@ fn check_case(case: &Path, dir: &Path, cmd: &str, rest: &[&str]) -> Result<Strin
         }
     }
     Ok(result)
+}
+
+/// Makes a stderr line the same on every machine: the case directory becomes `<dir>`,
+/// separators become `/`, and the OS text of `cannot run: … (os error N)` becomes `<os error>`.
+fn stable(line: &str, dir: &Path) -> String {
+    let abs = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let mut s = line.replace(&abs.to_string_lossy().into_owned(), "<dir>");
+    s = s.replace(&dir.to_string_lossy().into_owned(), "<dir>");
+    s = s.replace('\\', "/");
+    if let Some(i) = s.find("cannot run: ")
+        && let Some(j) = s[i..].find("(os error ")
+        && let Some(k) = s[i + j..].find(')')
+    {
+        s.replace_range(i + "cannot run: ".len()..i + j + k + 1, "<os error>");
+    }
+    s
 }
 
 fn versions_case(dir: &Path) -> Result<String, String> {
@@ -206,11 +227,31 @@ fn init_case(dir: &Path) -> Result<String, String> {
     Ok(out)
 }
 
-/// Answers from the source text, and records every query.
+/// The log shared by the dev type backends and the case runner.
+type Log = Rc<RefCell<Vec<String>>>;
+
+fn rel_of(dir: &Path, file: &Path) -> String {
+    file.strip_prefix(dir)
+        .unwrap_or(file)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn show(q: &Query) -> String {
+    match q {
+        Query::TypeOf(s) => format!("typeOf {}..{}", s.start, s.end),
+        Query::Implements { span, trait_path } => {
+            format!("implements {}..{} {trait_path}", span.start, span.end)
+        }
+        other => format!("{other:?}"),
+    }
+}
+
+/// Answers from the file's text on disk (as rust-analyzer would read it) and logs every
+/// prefetch and query.
 struct FakeTypes {
-    source: String,
-    path: String,
-    log: Vec<String>,
+    dir: PathBuf,
+    log: Log,
 }
 
 impl TypeBackend for FakeTypes {
@@ -218,62 +259,62 @@ impl TypeBackend for FakeTypes {
         Readiness::Ready
     }
 
-    fn prefetch(&mut self, _file: &Path, _queries: &[Query]) {}
+    fn prefetch(&mut self, file: &Path, queries: &[Query]) {
+        let shown: Vec<String> = queries.iter().map(show).collect();
+        self.log.borrow_mut().push(format!(
+            "{}: prefetch [{}]",
+            rel_of(&self.dir, file),
+            shown.join(", ")
+        ));
+    }
 
-    fn query(&mut self, _file: &Path, query: &Query) -> Answer {
+    fn query(&mut self, file: &Path, query: &Query) -> Answer {
+        let source = fs::read_to_string(file).unwrap_or_default();
         let text = |s: Span| {
-            self.source
+            source
                 .get(s.start as usize..s.end as usize)
                 .unwrap_or("")
                 .to_string()
         };
-        let (line, answer) = match query {
-            Query::TypeOf(s) => {
-                let t = format!("Fake<`{}`>", text(*s));
-                (format!("typeOf {}..{}", s.start, s.end), Answer::Type(t))
+        let answer = match query {
+            Query::TypeOf(s) => Answer::Type(format!("Fake<`{}`>", text(*s))),
+            Query::Implements { trait_path, .. } if trait_path.ends_with("Clone") => Answer::Holds,
+            Query::Implements { trait_path, .. } if trait_path.ends_with("Invalid") => {
+                Answer::Invalid
             }
-            Query::Implements { span, trait_path } => {
-                let a = if trait_path.ends_with("Clone") {
-                    Answer::Holds
-                } else {
-                    Answer::NotProven
-                };
-                (
-                    format!("implements {}..{} {trait_path}", span.start, span.end),
-                    a,
-                )
-            }
-            other => (format!("{other:?}"), Answer::Unknown),
+            Query::Implements { .. } => Answer::NotProven,
+            _ => Answer::Unknown,
         };
-        self.log
-            .push(format!("{}: {line} -> {answer:?}", self.path));
+        self.log.borrow_mut().push(format!(
+            "{}: {} -> {answer:?}",
+            rel_of(&self.dir, file),
+            show(query)
+        ));
         answer
     }
 }
 
-/// Logs queries and answers `Unknown`, like [`NoTypes`].
-struct LoggedNoTypes {
-    path: String,
-    log: Vec<String>,
-}
+/// A backend that reports itself unavailable, like a missing rust-analyzer.
+struct Unavailable;
 
-impl TypeBackend for LoggedNoTypes {
+impl TypeBackend for Unavailable {
     fn readiness(&mut self) -> Readiness {
-        NoTypes.readiness()
+        Readiness::Unavailable("the dev backend is unavailable on purpose".to_string())
     }
 
-    fn prefetch(&mut self, _file: &Path, _queries: &[Query]) {}
+    fn prefetch(&mut self, file: &Path, queries: &[Query]) {
+        NoTypes.prefetch(file, queries);
+    }
 
     fn query(&mut self, file: &Path, query: &Query) -> Answer {
-        let a = NoTypes.query(file, query);
-        self.log.push(format!("{}: {query:?} -> {a:?}", self.path));
-        a
+        NoTypes.query(file, query)
     }
 }
 
 fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut fix = false;
-    let mut fake = false;
+    let mut backend = "none";
+    let mut prefetch = true;
     let mut timeout = None;
     // Plugin output stays out of the test log; crash messages still quote it.
     let opts = Options {
@@ -284,7 +325,8 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
     while let Some(&a) = it.next() {
         match a {
             "--fix" => fix = true,
-            "--types" => fake = it.next() == Some(&"fake"),
+            "--types" => backend = it.next().copied().unwrap_or("none"),
+            "--no-prefetch" => prefetch = false,
             "--timeout-ms" => {
                 let ms: u64 = it
                     .next()
@@ -339,7 +381,18 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut files = Vec::new();
     collect_rs(dir, dir, &mut files).map_err(|e| e.to_string())?;
     files.sort();
-    let mut log = Vec::new();
+    let log: Log = Rc::default();
+    let mut types = match backend {
+        "none" => plugins::Types::off("types are off"),
+        "fake" => {
+            let (dir, log) = (dir.to_path_buf(), Rc::clone(&log));
+            plugins::Types::lazy(move || Box::new(FakeTypes { dir, log }))
+        }
+        "unavailable" => plugins::Types::lazy(|| Box::new(Unavailable)),
+        other => return Err(format!("args: unknown types backend `{other}`")),
+    };
+    types.prefetch = prefetch;
+    let types = &mut types;
     let mut fixed_total = 0;
     let mut changed = Vec::new();
     for rel in &files {
@@ -351,16 +404,6 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
             Err(_) => None,
         };
         let settings = config.settings_for(rel);
-        let mut fake_types = FakeTypes {
-            source: source.clone(),
-            path: rel.clone(),
-            log: Vec::new(),
-        };
-        let mut no_types = LoggedNoTypes {
-            path: rel.clone(),
-            log: Vec::new(),
-        };
-        let types: &mut dyn TypeBackend = if fake { &mut fake_types } else { &mut no_types };
         let reg = &loaded.registry;
         let target = FileRef {
             path: rel,
@@ -380,8 +423,6 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
             let d = plugins::lint_tree(p, target, &tree, reg, &settings, types);
             (source, d)
         };
-        log.append(&mut fake_types.log);
-        log.append(&mut no_types.log);
         if !diags.is_empty() {
             results.push((rel.clone(), text, diags));
         }
@@ -396,9 +437,12 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
         .collect();
     out.push_str("report:\n");
     out.push_str(&output::text(&reports, Summary::of(&reports, fixed_total)));
-    if !log.is_empty() {
+    if let Some(note) = types.note() {
+        out.push_str(&format!("note: {note}\n"));
+    }
+    if !log.borrow().is_empty() {
         out.push_str("types:\n");
-        for l in log {
+        for l in log.borrow().iter() {
             out.push_str(&format!("  {l}\n"));
         }
     }

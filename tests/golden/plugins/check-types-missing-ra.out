@@ -1,0 +1,7 @@
+$ nlint check --rust-analyzer missing-ra
+src/lib.rs:3:11: warning[m6/any-unwrap]: `unwrap()` call
+src/lib.rs:8:7: warning[m6/any-unwrap]: `unwrap()` call
+src/lib.rs:12:29: warning[m6/any-unwrap]: `unwrap()` call
+3 problems (0 errors, 3 warnings)
+stderr: nlint: note: 1 type-aware rule skipped: --rust-analyzer <dir>/missing-ra: cannot run: <os error>
+exit: 0

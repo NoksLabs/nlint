@@ -1,9 +1,5 @@
 rules:
   types/show group=plugin fixable=- types=true default=off
 report:
-src/lib.rs:1:29: warning[types/show]: typeOf=null implements=unknown
-1 problem (0 errors, 1 warning)
-types:
-  src/lib.rs: TypeOf(Span { start: 28, end: 35 }) -> Unknown
-  src/lib.rs: Implements { span: Span { start: 28, end: 35 }, trait_path: "::core::marker::Copy" } -> Unknown
+note: 1 type-aware rule skipped: types are off
 host process: exited

@@ -67,8 +67,11 @@ declare module "nlint" {
       suggest?: Array<Message & { fix: FixInput }>;
     };
 
-  /** Answer of `ctx.types.implements`. */
-  export type Implements = "holds" | "notProven" | "invalid" | "unknown";
+  /**
+   * Answer of `ctx.types.implements`. `"unknown"` covers a missing backend and a predicate
+   * that could not be evaluated: never read it as "does not implement".
+   */
+  export type Implements = "holds" | "notProven" | "unknown";
 
   export interface Types {
     /** The type of the expression at `target`, as rust-analyzer prints it, or null if unknown. */
@@ -93,7 +96,13 @@ declare module "nlint" {
     /** All nodes of a kind, in source order. */
     ofKind(kind: string): SyntaxNode[];
     report(report: Report): void;
-    /** Synchronous type queries. Answer null / "unknown" when no type backend is available. */
+    /**
+     * Synchronous type queries, for rules with `meta.needs.types`. Such rules run only when
+     * types are available (`"types": "rust-analyzer"` in nlint.json); otherwise they are
+     * skipped with one note. A rule may run twice per file: first in a recording pass where
+     * every query answers null / "unknown" and its reports are dropped, so that all queries
+     * can be sent to rust-analyzer at once; keep `create` and visitors free of side effects.
+     */
     readonly types: Types;
   }
 

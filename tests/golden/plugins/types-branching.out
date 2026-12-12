@@ -1,0 +1,16 @@
+rules:
+  branch/types group=plugin fixable=- types=true default=off
+  branch/undeclared group=plugin fixable=- types=false default=off
+report:
+src/lib.rs:1:10: warning[branch/types]: type Fake<`a`>, Invalid: unknown, Clone: holds
+src/lib.rs:1:10: error[plugin-error]: rule `branch/undeclared` threw: Error: ctx.types needs `meta.needs.types: true` (branch.ts:21:59)
+src/lib.rs:1:17: warning[branch/types]: type Fake<`b`>, Invalid: -, Clone: holds
+3 problems (1 error, 2 warnings)
+types:
+  src/lib.rs: prefetch [typeOf 9..10, implements 9..10 ::core::clone::Clone, typeOf 16..17, implements 16..17 ::core::clone::Clone]
+  src/lib.rs: typeOf 9..10 -> Type("Fake<`a`>")
+  src/lib.rs: implements 9..10 ::demo::Invalid -> Invalid
+  src/lib.rs: implements 9..10 ::core::clone::Clone -> Holds
+  src/lib.rs: typeOf 16..17 -> Type("Fake<`b`>")
+  src/lib.rs: implements 16..17 ::core::clone::Clone -> Holds
+host process: exited

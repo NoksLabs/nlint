@@ -1,0 +1,8 @@
+$ nlint check
+src/lib.rs:3:11: warning[m6/any-unwrap]: `unwrap()` call
+src/lib.rs:3:11: error[m6/option-unwrap]: `unwrap()` on `Option<u8>`; handle `None` or use `expect`
+src/lib.rs:8:7: warning[m6/any-unwrap]: `unwrap()` call
+src/lib.rs:12:29: warning[m6/any-unwrap]: `unwrap()` call
+src/lib.rs:12:29: error[m6/option-unwrap]: `unwrap()` on `Option<i32>`; handle `None` or use `expect`
+5 problems (2 errors, 3 warnings)
+exit: 1

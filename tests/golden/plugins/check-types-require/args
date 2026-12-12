@@ -1,0 +1,1 @@
+check --rust-analyzer missing-ra --require-types

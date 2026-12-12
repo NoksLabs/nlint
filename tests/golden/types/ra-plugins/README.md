@@ -1,0 +1,16 @@
+# rust-analyzer plugin goldens (local only)
+
+These cases need a working rust-analyzer, so CI (which has none) does not run them. CI covers the
+same code paths with fake and missing backends in `tests/golden/plugins/` (`types-*`,
+`check-types-*`).
+
+Run them locally with Node 24.24.0 or later and rust-analyzer installed
+(`rustup component add rust-analyzer`):
+
+```sh
+cargo run -- dev plugins --golden tests/golden/types/ra-plugins
+```
+
+Use `--rust-analyzer <path>` in a case's `args`, or `NLINT_RUST_ANALYZER=<path>`, to pick another
+binary. `option-unwrap` is the M6 check: a TypeScript rule that reports `.unwrap()` only when the
+receiver is an `Option` (not a `Result`), next to a syntax-only rule that reports every `.unwrap()`.

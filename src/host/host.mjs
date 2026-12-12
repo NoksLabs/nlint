@@ -224,6 +224,8 @@ async function worker() {
     const diagnostics = [];
     const errors = [];
     const timings = {};
+    // Recording pass: `ctx.types.*` records its queries instead of asking nlint.
+    const recorded = params.recordTypes ? [] : null;
     const active = []; // { name, entry, visitor, current }
     let usesNodes = false;
 
@@ -232,7 +234,7 @@ async function worker() {
       if (!entry) continue;
       const started = performance.now();
       const state = { name, entry, current: null, failed: false };
-      const ctx = makeContext(state, source, getTree, params, diagnostics);
+      const ctx = makeContext(state, source, getTree, params, diagnostics, recorded);
       try {
         const visitor = entry.rule.create(ctx) ?? {};
         state.visitor = visitor;
@@ -299,7 +301,7 @@ async function worker() {
     }
 
     for (const k of Object.keys(timings)) timings[k] = Math.round(timings[k] * 1000) / 1000;
-    return { diagnostics, errors, usesNodes, timings };
+    return { diagnostics, errors, usesNodes, timings, typeQueries: recorded ?? [] };
   }
 
   function ruleError(state, e) {
@@ -359,7 +361,7 @@ async function worker() {
     }
   }
 
-  function makeContext(state, source, getTree, params, diagnostics) {
+  function makeContext(state, source, getTree, params, diagnostics, recorded) {
     const entry = state.entry;
     const meta = entry.rule.meta ?? {};
     const spanOf = (target) => {
@@ -395,6 +397,9 @@ async function worker() {
       }));
     };
     const tree = () => getTree();
+    const needsTypes = () => {
+      if (!meta.needs?.types) throw new Error("ctx.types needs `meta.needs.types: true`");
+    };
     return {
       id: state.name,
       path: params.path,
@@ -445,10 +450,22 @@ async function worker() {
       },
       types: {
         typeOf(target) {
-          return ask("types/typeOf", { span: spanOf(target) });
+          needsTypes();
+          const span = spanOf(target);
+          if (recorded) {
+            recorded.push({ method: "types/typeOf", span });
+            return null;
+          }
+          return ask("types/typeOf", { span });
         },
         implements(target, trait) {
-          return ask("types/implements", { span: spanOf(target), trait: String(trait) });
+          needsTypes();
+          const span = spanOf(target);
+          if (recorded) {
+            recorded.push({ method: "types/implements", span, trait: String(trait) });
+            return "unknown";
+          }
+          return ask("types/implements", { span, trait: String(trait) });
         },
       },
     };

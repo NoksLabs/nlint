@@ -1,0 +1,8 @@
+rules:
+  branch/types group=plugin fixable=- types=true default=off
+  branch/undeclared group=plugin fixable=- types=false default=off
+report:
+src/lib.rs:1:10: error[plugin-error]: rule `branch/undeclared` threw: Error: ctx.types needs `meta.needs.types: true` (branch.ts:21:59)
+1 problem (1 error, 0 warnings)
+note: 1 type-aware rule skipped: the dev backend is unavailable on purpose
+host process: exited

@@ -12,6 +12,7 @@
 //! crashes or hangs is reported once, on the file being linted, and plugin rules are skipped
 //! for the rest of the run.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::rules::{Check, Rule};
@@ -24,7 +25,7 @@ use crate::config::Config;
 use crate::host::{self, Host};
 use crate::json::Value;
 use crate::syntax::SyntaxKind;
-use crate::types::{Answer, Query, TypeBackend};
+use crate::types::{Answer, Query, Readiness, TypeBackend};
 
 /// Reports plugin rule exceptions and host crashes.
 pub const PLUGIN_ERROR: &str = "plugin-error";
@@ -270,7 +271,7 @@ pub fn lint(
     source: &str,
     registry: &Registry,
     settings: &Settings,
-    types: &mut dyn TypeBackend,
+    types: &mut Types,
 ) -> Vec<Reported> {
     let tree = syntax_api::parse(source, file.edition);
     lint_tree(plugins, file, &tree, registry, settings, types)
@@ -283,33 +284,139 @@ pub fn lint_tree(
     tree: &Tree,
     registry: &Registry,
     settings: &Settings,
-    types: &mut dyn TypeBackend,
+    types: &mut Types,
+) -> Vec<Reported> {
+    lint_inner(plugins, file, tree, registry, settings, types, true)
+}
+
+fn lint_inner(
+    plugins: Option<&mut Plugins>,
+    file: FileRef<'_>,
+    tree: &Tree,
+    registry: &Registry,
+    settings: &Settings,
+    types: &mut Types,
+    with_types: bool,
 ) -> Vec<Reported> {
     super::lint_tree(tree, registry, settings, |tree, _| match plugins {
-        Some(p) => run_plugins(p, file, tree, registry, settings, types),
+        Some(p) => run_plugins(p, file, tree, registry, settings, types, with_types),
         None => Vec::new(),
     })
 }
 
 /// [`lint`] with fixes applied, as [`super::lint_and_fix`].
+///
+/// The type backend reads files from disk, so type-aware rules run only on the first pass
+/// (the text on disk). When fixes change the text, the caller writes it and lints the new
+/// text again with [`lint`] to get the type-aware diagnostics of the result.
 pub fn lint_and_fix(
     mut plugins: Option<&mut Plugins>,
     file: FileRef<'_>,
     source: &str,
     registry: &Registry,
     settings: &Settings,
-    types: &mut dyn TypeBackend,
+    types: &mut Types,
 ) -> Fixed {
     super::fix_loop(source, |text| {
-        lint(
-            plugins.as_deref_mut(),
-            file,
-            text,
-            registry,
-            settings,
-            types,
-        )
+        let tree = syntax_api::parse(text, file.edition);
+        let on_disk = text == source;
+        let p = plugins.as_deref_mut();
+        lint_inner(p, file, &tree, registry, settings, types, on_disk)
     })
+}
+
+/// Type information for one run.
+///
+/// The backend is started on first use (only when some enabled rule needs types) and its
+/// readiness is checked once. When it is not usable, type-aware rules are skipped and
+/// [`Types::note`] says so once for the whole run.
+///
+/// Batching: before the real pass over a file, the type-aware rules run once in a recording
+/// pass where `ctx.types.*` answers `null` / `"unknown"` and only records the query; all
+/// recorded queries go to the backend in one pipelined [`TypeBackend::prefetch`], and the
+/// real pass is then answered from the backend's cache. Queries that only arise from real
+/// answers (asked after a branch on a type) are still answered, one round trip each.
+/// `NLINT_TYPES_PREFETCH=0` turns the recording pass off.
+pub struct Types {
+    start: Option<Box<dyn FnOnce() -> Box<dyn TypeBackend>>>,
+    backend: Option<Box<dyn TypeBackend>>,
+    /// Why types cannot be used, once known.
+    unusable: Option<String>,
+    /// Type-aware rules that were skipped at least once.
+    skipped: BTreeSet<String>,
+    /// Run the recording pass and prefetch.
+    pub prefetch: bool,
+}
+
+impl Types {
+    /// No type information, for `reason` (shown in the note if type-aware rules are enabled).
+    pub fn off(reason: impl Into<String>) -> Types {
+        Types {
+            start: None,
+            backend: None,
+            unusable: Some(reason.into()),
+            skipped: BTreeSet::new(),
+            prefetch: true,
+        }
+    }
+
+    /// A backend started by `start` the first time a type-aware rule needs it.
+    pub fn lazy(start: impl FnOnce() -> Box<dyn TypeBackend> + 'static) -> Types {
+        Types {
+            start: Some(Box::new(start)),
+            backend: None,
+            unusable: None,
+            skipped: BTreeSet::new(),
+            prefetch: std::env::var_os("NLINT_TYPES_PREFETCH").is_none_or(|v| v != "0"),
+        }
+    }
+
+    /// Whether a backend was started (so that diagnostics may depend on types).
+    pub fn started(&self) -> bool {
+        self.backend.is_some()
+    }
+
+    /// The backend, started and ready, or `None` when types cannot be used.
+    fn usable(&mut self) -> Option<&mut (dyn TypeBackend + 'static)> {
+        if self.unusable.is_some() {
+            return None;
+        }
+        if let Some(start) = self.start.take() {
+            let mut backend = start();
+            match backend.readiness() {
+                Readiness::Ready => {}
+                Readiness::Degraded(why) => {
+                    self.unusable = Some(format!("the type backend reported an error: {why}"));
+                }
+                Readiness::Loading => {
+                    self.unusable =
+                        Some("the type backend was still loading the workspace".to_string());
+                }
+                Readiness::Unavailable(why) => self.unusable = Some(why),
+            }
+            self.backend = Some(backend);
+            if self.unusable.is_some() {
+                return None;
+            }
+        }
+        self.backend.as_deref_mut()
+    }
+
+    /// Type-aware rules skipped so far.
+    pub fn skipped(&self) -> usize {
+        self.skipped.len()
+    }
+
+    /// `N type-aware rule(s) skipped: <reason>`, once per run, if any rule was skipped.
+    pub fn note(&self) -> Option<String> {
+        let n = self.skipped.len();
+        if n == 0 {
+            return None;
+        }
+        let why = self.unusable.as_deref().unwrap_or("no type information");
+        let rules = if n == 1 { "rule" } else { "rules" };
+        Some(format!("{n} type-aware {rules} skipped: {why}"))
+    }
 }
 
 fn run_plugins(
@@ -318,23 +425,42 @@ fn run_plugins(
     tree: &Tree,
     registry: &Registry,
     settings: &Settings,
-    types: &mut dyn TypeBackend,
+    types: &mut Types,
+    with_types: bool,
 ) -> Vec<Reported> {
     if plugins.crash_reported {
         return Vec::new();
     }
-    let enabled: Vec<&str> = registry
+    let rules: Vec<&Rule> = registry
         .rules
         .iter()
         .filter(|r| matches!(r.check, Check::Plugin))
+        .filter(|r| settings.severity(registry, &r.meta.name) != Severity::Off)
+        .collect();
+    let type_aware: Vec<&str> = rules
+        .iter()
+        .filter(|r| r.meta.needs.types)
         .map(|r| r.meta.name.as_str())
-        .filter(|n| settings.severity(registry, n) != Severity::Off)
+        .collect();
+    let types_ok = !type_aware.is_empty() && with_types && types.usable().is_some();
+    if !type_aware.is_empty() && with_types && !types_ok {
+        types
+            .skipped
+            .extend(type_aware.iter().map(|n| n.to_string()));
+    }
+    let enabled: Vec<&str> = rules
+        .iter()
+        .filter(|r| types_ok || !r.meta.needs.types)
+        .map(|r| r.meta.name.as_str())
         .collect();
     if enabled.is_empty() {
         return Vec::new();
     }
     let error_severity = settings.severity(registry, PLUGIN_ERROR);
     let source = tree.source.as_str();
+    if types_ok && types.prefetch {
+        record_and_prefetch(plugins, target, tree, &type_aware, types);
+    }
     let params = Value::object([
         ("path", Value::from(target.path)),
         ("source", Value::from(source)),
@@ -358,6 +484,9 @@ fn run_plugins(
             "file/tree" => Ok(host::encode_tree(tree)),
             "types/typeOf" => {
                 let span = wire_span(p.get("span"), source).ok_or("invalid span")?;
+                let Some(types) = types.usable() else {
+                    return Ok(Value::Null);
+                };
                 Ok(match types.query(target.file, &Query::TypeOf(span)) {
                     Answer::Type(t) => Value::from(t),
                     _ => Value::Null,
@@ -370,10 +499,13 @@ fn run_plugins(
                     span,
                     trait_path: trait_path.to_string(),
                 };
+                let Some(types) = types.usable() else {
+                    return Ok(Value::from("unknown"));
+                };
+                // `Invalid` (the predicate could not be evaluated) is not "does not hold".
                 Ok(Value::from(match types.query(target.file, &q) {
                     Answer::Holds => "holds",
                     Answer::NotProven => "notProven",
-                    Answer::Invalid => "invalid",
                     _ => "unknown",
                 }))
             }
@@ -436,6 +568,75 @@ fn run_plugins(
         out.push(error(span, format!("rule `{rule}` threw: {message}{at}")));
     }
     out
+}
+
+/// The recording pass: runs the type-aware rules with `recordTypes`, so that `ctx.types.*`
+/// only records its queries, then prefetches them all at once. Its diagnostics are dropped.
+fn record_and_prefetch(
+    plugins: &mut Plugins,
+    target: FileRef<'_>,
+    tree: &Tree,
+    rules: &[&str],
+    types: &mut Types,
+) {
+    let source = tree.source.as_str();
+    let params = Value::object([
+        ("path", Value::from(target.path)),
+        ("source", Value::from(source)),
+        (
+            "rules",
+            Value::Array(rules.iter().map(|&n| Value::from(n)).collect()),
+        ),
+        (
+            "tree",
+            if plugins.send_tree {
+                host::encode_tree(tree)
+            } else {
+                Value::Null
+            },
+        ),
+        ("matches", Value::Array(Vec::new())),
+        ("flows", Value::Array(Vec::new())),
+        ("recordTypes", Value::Bool(true)),
+    ]);
+    let mut on_request = |method: &str, _: &Value| -> Result<Value, String> {
+        match method {
+            "file/tree" => Ok(host::encode_tree(tree)),
+            other => Err(format!("`{other}` is not available while recording")),
+        }
+    };
+    // A failure here shows up again, and is reported, in the real pass.
+    let Ok(result) = plugins.host.call("lintFile", params, &mut on_request) else {
+        return;
+    };
+    let mut queries = Vec::new();
+    for q in result
+        .get("typeQueries")
+        .and_then(Value::as_array)
+        .unwrap_or(&[])
+    {
+        let Some(span) = wire_span(q.get("span"), source) else {
+            continue;
+        };
+        let query = match q.get("method").and_then(Value::as_str) {
+            Some("types/typeOf") => Query::TypeOf(span),
+            Some("types/implements") => Query::Implements {
+                span,
+                trait_path: q
+                    .get("trait")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            },
+            _ => continue,
+        };
+        if !queries.contains(&query) {
+            queries.push(query);
+        }
+    }
+    if let (false, Some(backend)) = (queries.is_empty(), types.usable()) {
+        backend.prefetch(target.file, &queries);
+    }
 }
 
 /// A `{start, end}` span that lies on character boundaries of `source`.
