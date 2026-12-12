@@ -63,3 +63,7 @@ jobs:
         run: |
           cargo run --locked --quiet -- dev parse --golden target/ra-test-data/parser
           cargo run --locked --quiet -- dev parse --golden target/ra-test-data/lexer
+      - name: Golden tests (flow)
+        run: |
+          cargo run --locked --quiet -- dev flow --golden tests/golden/flow
+          cargo run --locked --quiet -- dev check --golden tests/golden/flow/check

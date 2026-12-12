@@ -15,7 +15,7 @@ Commands:
   fix        Lint files and apply safe fixes (same as check --fix)
   init       Create nlint.json and nlint.d.ts
   upgrade    Replace this binary with the latest release
-  dev        Developer tools (dev json|glob|config|directives|check|types|parse ...)
+  dev        Developer tools (dev json|glob|config|directives|check|types|parse|flow ...)
 
 Options:
   -h, --help     Print help
@@ -65,12 +65,13 @@ fn run_dev(args: &[String]) -> u8 {
         Some("check") => dev::check(rest),
         Some("types") => crate::types::dev::run(rest),
         Some("parse") => crate::syntax::dev::run(rest),
+        Some("flow") => crate::flow::dev::run(rest),
         Some(other) => {
             eprintln!("nlint: unknown dev command `{other}`");
             2
         }
         None => {
-            eprintln!("usage: nlint dev <json|glob|config|directives|check|types|parse> ...");
+            eprintln!("usage: nlint dev <json|glob|config|directives|check|types|parse|flow> ...");
             2
         }
     }

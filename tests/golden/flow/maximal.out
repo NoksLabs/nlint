@@ -1,0 +1,28 @@
+flow 4:5 `items .iter() .filter(|item| item.name.trim().is_empty()) .map(|item| item.name.to_uppercase()) .collect()`
+  subject `items` 179..184
+  method `iter` () 194..200
+  method `filter` (`|item| item.name.trim().is_empty()`) 210..252
+  method `map` (`|item| item.name.to_uppercase()`) 262..298
+  method `collect` () 308..317
+flow 6:24 `item.name.trim().is_empty()`
+  subject `item.name` 224..233
+  method `trim` () 234..240
+  method `is_empty` () 241..251
+flow 7:21 `item.name.to_uppercase()`
+  subject `item.name` 273..282
+  method `to_uppercase` () 283..297
+flow 12:5 `((a.first()).second()).third()`
+  subject `a` 360..361
+  method `first` () 362..369
+  method `second` () 371..379
+  method `third` () 381..388
+flow 16:5 `a.merge(b.normalise().finish(), |z| z.check())`
+  subject `a` 431..432
+  method `merge` (`b.normalise().finish()`, `|z| z.check()`) 433..477
+flow 16:13 `b.normalise().finish()`
+  subject `b` 439..440
+  method `normalise` () 441..452
+  method `finish` () 453..461
+flow 16:41 `z.check()`
+  subject `z` 467..468
+  method `check` () 469..476

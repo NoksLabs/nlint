@@ -1,0 +1,28 @@
+flow 3:5 `x.iter().map(f).collect()`
+  subject `x` 150..151
+  method `iter` () 152..158
+  method `map` (`f`) 159..165
+  method `collect` () 166..175
+flow 7:5 `Iterator::map(x.iter(), f).collect()`
+  subject `x` 257..258
+  method `iter` () 259..265
+  path `Iterator::map` (`f`) 243..269
+  method `collect` () 270..279
+flow 11:5 `collect(map(iter(x), f))`
+  subject `x` 376..377
+  call `iter` () 371..378
+  call `map` (`f`) 367..382
+  call `collect` () 359..383
+flow 15:5 `<std::slice::Iter<'_, u32> as Iterator>::map::<u32, _>(x.iter(), f).collect::<Vec<_>>()`
+  subject `x` 512..513
+  method `iter` () 514..520
+  path `<std::slice::Iter<'_, u32> as Iterator>::map::<u32, _>` (`f`) 457..524
+  method `collect` () 525..544
+flow 20:5 `count(Vec::len(&x.clone()).checked_add(1))`
+  subject `&x.clone()` 671..681
+  path `Vec::len` () 662..682
+  method `checked_add` (`1`) 683..697
+  call `count` () 656..698
+flow 20:21 `x.clone()`
+  subject `x` 672..673
+  method `clone` () 674..681
