@@ -4,7 +4,30 @@ nlint is a lightweight, type-aware linter for Rust. It has its own parser, ast-g
 over normalised call chains ("flows"), and plugins written in TypeScript. It ships as one binary per platform,
 installed with curl.
 
-Status: **draft, waiting for the owner's review.** Nothing is implemented yet.
+Status: **M0–M7 implemented on `main`.** About 20,600 lines of Rust plus 600 of JS/TS, golden-tested in CI on
+Linux, macOS and Windows. No release has been published yet; the first one needs a version bump and a `v*` tag.
+
+## Decisions made during the build
+
+- Plugin rules are **off** until enabled in `rules`. A plugin that fails to load is a setup error (exit 2).
+  Plugin stderr is forwarded by default; `NLINT_PLUGIN_STDERR=0` silences it.
+- `types` is `"rust-analyzer"` or `"none"` (the default). rust-analyzer starts lazily, only when an enabled rule
+  declares `meta.needs.types`. When it cannot run, type-aware rules are skipped with one note per run; exit
+  code unchanged unless `--require-types`.
+- `implements` answers `Invalid` as `"unknown"`. Rules must never read `"unknown"` as "does not implement".
+- Type queries are batched per file by a recording pass, so type-aware rules must be free of side effects.
+- Each file is parsed with its crate's edition (nearest `Cargo.toml`); files outside a crate use 2024.
+- Pattern rules match inside the arguments of a fixed set of std macros (the overlay). `field` relations,
+  `all`/`any`/`regex`/`fix` and skipping visibility are not supported yet.
+- `tests/golden/types/ra-plugins` needs a local rust-analyzer and is not run in CI.
+
+## Known gaps
+
+- Rule options from `overrides[].rules` do not reach plugin `ctx.options`.
+- Type-query prefetch is per file; rust-analyzer starts after the syntax pass, not during it.
+- Flow steps are matched by name only; typed flow checks are not built.
+- `install.ps1` and `nlint upgrade` have not run on a real Windows machine; shellcheck and actionlint have not
+  been run.
 
 ## Goals
 
