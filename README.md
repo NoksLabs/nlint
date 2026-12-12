@@ -13,6 +13,17 @@ A lightweight, type-aware linter for Rust.
 - Type-aware rules backed by `rust-analyzer` when it is installed, skipped with a note when it is not.
 - One static binary per platform, installed with `curl` (or PowerShell on Windows), no crate dependencies.
 
+## Set it up with your agent
+
+nlint is built to be set up and extended by coding agents. Give your agent this prompt:
+
+> Set up nlint (github.com/NoksLabs/nlint) in this repository. Follow docs/agents.md in that repository:
+> install it, run `nlint init`, check the codebase with `nlint check --format json`, propose a small set of rules
+> for our conventions, and report what you found before turning any rule into an error.
+
+[docs/agents.md](docs/agents.md) is the step-by-step guide the agent follows: install, setup, JSON output and
+exit codes, writing rules, CI, and what to report back.
+
 ## Use
 
 ```sh
@@ -93,4 +104,4 @@ gh attestation verify nlint-x86_64-unknown-linux-musl --repo NoksLabs/nlint
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Code ported from rust-analyzer is credited in [NOTICE](NOTICE).
+Apache License 2.0, copyright NoksLabs LTD; see [LICENSE](LICENSE). Code ported from rust-analyzer is credited in [NOTICE](NOTICE).
