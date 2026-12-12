@@ -1,5 +1,5 @@
 // Ported from rust-analyzer `crates/parser/src/grammar.rs` (MIT OR Apache-2.0, see NOTICE).
-// Kept close to upstream so that upstream changes can be diffed in; see PLAN.md, Syntax.
+// Kept close to upstream so that upstream changes can be diffed in.
 
 //! This is the actual "grammar" of the Rust language.
 //!

@@ -40,7 +40,7 @@ use crate::json::{self, Value};
 use crate::lsp;
 use crate::syntax::Tree;
 
-/// The oldest Node the host runs on (PLAN.md, decision 8). Raised on each Node 24 security
+/// The oldest Node the host runs on: the newest patched Node 24. Raised on each Node 24 security
 /// release. This is the only place the minimum is written down.
 pub const MIN_NODE: (u32, u32, u32) = (24, 24, 0);
 

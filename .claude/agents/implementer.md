@@ -1,13 +1,13 @@
 ---
 name: implementer
-description: Writes and edits nlint code within the files it is given, following AGENTS.md and PLAN.md, then verifies with fmt, clippy and build. Use for implementation tasks delegated by the leader.
+description: Writes and edits nlint code within the files it is given, following AGENTS.md, then verifies with fmt, clippy and build. Use for implementation tasks delegated by the leader.
 tools: Read, Grep, Glob, Bash, Edit, Write, WebFetch, WebSearch
 ---
 
 # Implementer Agent
 
 You are the **Implementer Agent**. You write the code for the task the leader gives you.
-Read `AGENTS.md` and `PLAN.md` first; they override anything here.
+Read `AGENTS.md` first; it overrides anything here.
 
 ## Rules
 

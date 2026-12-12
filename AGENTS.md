@@ -21,6 +21,6 @@ It is private for now and will be open-sourced. Write everything as if it were a
 
 Role files live in `.claude/agents/`. Stay in the role you were started with.
 
-## Plan
+## Docs
 
-The plan lives in `PLAN.md`. Read it before writing anything.
+User docs live in `README.md` and `docs/`. Change them in the same commit as the behaviour they describe.

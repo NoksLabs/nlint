@@ -6,7 +6,7 @@
 #
 # rust-analyzer lives in the rust-lang/rust repository as src/tools/rust-analyzer, so the pin is a
 # rust-lang/rust commit. Only the test_data directory is fetched (shallow, sparse, blobless).
-# The data is not vendored (PLAN.md, decision 3); CI caches DEST keyed by RA_COMMIT.
+# The data is not vendored; CI caches DEST keyed by RA_COMMIT.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

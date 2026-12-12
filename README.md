@@ -2,15 +2,22 @@
 
 A lightweight, type-aware linter for Rust.
 
-**Status: pre-alpha, not usable yet.** The features below are goals, not yet implemented.
+**Status: early.** The config format and the plugin API may still change before 1.0.
 
 - Its own lossless Rust parser, so syntax rules need nothing but the binary.
-- Pattern rules such as `$X.unwrap()` with `inside` / `has` / `not`.
+- Pattern rules such as `$X.unwrap()` with `inside` / `has` / `not`, in `nlint.json`.
+- Custom rules for Rust written in TypeScript, with the same API shape as oxlint's JS plugins (needs Node
+  24.24.0+ only when a config uses plugins). See [docs/plugins.md](docs/plugins.md).
 - Type-aware rules backed by `rust-analyzer` when it is installed, skipped with a note when it is not.
-- Plugins written in TypeScript with an ESLint-like API (needs Node only when a config uses plugins).
 - One static binary per platform, installed with `curl` (or PowerShell on Windows), no crate dependencies.
 
-See [PLAN.md](PLAN.md) for the design and milestones.
+## Use
+
+```sh
+nlint init     # nlint.json at the repo root; tooling/nlint/nlint.d.ts and tooling/nlint/plugins/
+nlint check    # lint every .rs file under the current directory
+nlint fix      # apply safe fixes
+```
 
 ## Install
 

@@ -1,5 +1,5 @@
 // Ported from rust-analyzer `crates/parser/src/grammar/generic_params.rs` (MIT OR Apache-2.0, see NOTICE).
-// Kept close to upstream so that upstream changes can be diffed in; see PLAN.md, Syntax.
+// Kept close to upstream so that upstream changes can be diffed in.
 
 use crate::syntax::grammar::attributes::OUTER_ATTR_FIRST;
 

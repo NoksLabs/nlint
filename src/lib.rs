@@ -1,7 +1,6 @@
 //! nlint: a lightweight, type-aware linter for Rust.
 //!
-//! M0 skeleton. The modules below hold the stub types for the seams in `PLAN.md`;
-//! later milestones fill them in.
+//! User docs: `README.md` and `docs/`.
 
 pub mod cli;
 pub mod config;
