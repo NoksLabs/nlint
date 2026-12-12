@@ -1,0 +1,5 @@
+[package]
+name = "e2027"
+version = "0.1.0"
+# Newer than any edition nlint knows: parsed as the latest known edition, not as 2015.
+edition = "2027"

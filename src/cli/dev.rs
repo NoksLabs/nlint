@@ -7,7 +7,8 @@
 //! nlint dev directives <file>   Rust source; `HIT(rule)` markers stand for diagnostics
 //! nlint dev check --golden <dir> [--bless]
 //!                               every subdirectory is a project; its `args` file holds the
-//!                               command line (default `check`); expected output in `<case>.out`
+//!                               command line (default `check`, `cd DIR check ...` runs from a
+//!                               subdirectory); expected output in `<case>.out`
 //! ```
 
 use std::fs;
@@ -173,7 +174,18 @@ fn render_config(src: &str) -> String {
 
 /// Prints the parsed directives, then lints with one diagnostic per `HIT(rule)` marker and
 /// shows what directives keep, the built-in reports, and the source after `--fix`.
+///
+/// A case whose first line is `// crlf` is linted with CRLF line endings, and every `\r` of
+/// the fixed source is shown as `␍`.
 fn render_directives(src: &str) -> String {
+    let crlf = src.starts_with("// crlf\n");
+    let converted;
+    let src = if crlf {
+        converted = src.replace('\n', "\r\n");
+        converted.as_str()
+    } else {
+        src
+    };
     let registry = Registry::builtin();
     let settings = Settings::default();
     let tree = syntax_api::parse(src, syntax_api::Edition::LATEST);
@@ -202,7 +214,14 @@ fn render_directives(src: &str) -> String {
     let lint = |text: &str| {
         let parse = syntax_api::parse_full(text, syntax_api::Edition::LATEST);
         let comments = engine::comment_spans(&parse.tree);
-        let diags = engine::finish(text, &comments, hits(text), &registry, &settings);
+        let diags = engine::finish(
+            text,
+            &comments,
+            hits(text),
+            &Default::default(),
+            &registry,
+            &settings,
+        );
         (diags, parse.errors.len())
     };
     let (diags, _) = lint(src);
@@ -220,7 +239,11 @@ fn render_directives(src: &str) -> String {
             "fixed ({n} fix{}):\n",
             if n == 1 { "" } else { "es" }
         ));
-        out.push_str(&fixed.source);
+        if crlf {
+            out.push_str(&fixed.source.replace('\r', "␍"));
+        } else {
+            out.push_str(&fixed.source);
+        }
         let report = [FileReport {
             path: "input.rs",
             source: &fixed.source,
@@ -339,19 +362,27 @@ fn run_check_case(case: &Path) -> Result<String, String> {
     }
     copy_dir(case, &tmp).map_err(|e| format!("copy: {e}"))?;
     let args_text = fs::read_to_string(case.join("args")).unwrap_or_else(|_| "check".to_string());
-    let args: Vec<String> = args_text.split_whitespace().map(String::from).collect();
+    let mut args: Vec<String> = args_text.split_whitespace().map(String::from).collect();
+    // `cd DIR check ...` runs from a subdirectory of the case.
+    let mut cwd = tmp.clone();
+    let mut shown = String::new();
+    if args.first().is_some_and(|a| a == "cd") && args.len() > 1 {
+        cwd = tmp.join(&args[1]);
+        shown = format!("(cd {}) ", args[1]);
+        args.drain(..2);
+    }
     let (cmd, rest) = args.split_first().ok_or("empty args file")?;
     let fix = match cmd.as_str() {
         "check" => false,
         "fix" => true,
         other => return Err(format!("args: unknown command `{other}`")),
     };
-    let mut result = format!("$ nlint {}\n", args.join(" "));
+    let mut result = format!("$ {shown}nlint {}\n", args.join(" "));
     match super::check::parse_args(rest, fix) {
         Err(e) => result.push_str(&format!("usage error: {e}\nexit: 2\n")),
         Ok(opts) => {
             let (mut out, mut err) = (String::new(), String::new());
-            let code = super::check::run(&opts, &tmp, &mut out, &mut err);
+            let code = super::check::run(&opts, &cwd, &mut out, &mut err);
             result.push_str(&out);
             for line in err.lines() {
                 result.push_str(&format!("stderr: {line}\n"));

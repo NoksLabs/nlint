@@ -1,0 +1,11 @@
+foo($A)
+---
+fn main() {
+    foo(1);
+    foo(1,);
+    foo(
+        a_long_argument,
+    );
+    foo(1, 2);
+    m!(x,);
+}

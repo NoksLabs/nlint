@@ -38,6 +38,17 @@ impl Edition {
         }
     }
 
+    /// An `edition` value from a manifest: a known year, or [`Edition::LATEST`] for a later
+    /// year (an edition newer than this binary knows is closest to the newest one it knows).
+    pub fn from_manifest_year(year: &str) -> Option<Edition> {
+        Edition::from_year(year).or_else(|| {
+            year.parse::<u16>()
+                .ok()
+                .filter(|&y| y > Edition::LATEST.year())
+                .map(|_| Edition::LATEST)
+        })
+    }
+
     pub fn year(self) -> u16 {
         match self {
             Edition::E2015 => 2015,
@@ -92,7 +103,7 @@ fn package_edition(text: &str) -> Option<ManifestEdition> {
                     edition = Some(ManifestEdition::Workspace);
                 }
                 Some(("edition", v)) => {
-                    edition = Edition::from_year(unquote(v)).map(ManifestEdition::Year);
+                    edition = Edition::from_manifest_year(unquote(v)).map(ManifestEdition::Year);
                 }
                 Some(("edition.workspace", "true")) => {
                     edition = Some(ManifestEdition::Workspace);
@@ -127,7 +138,7 @@ fn workspace_edition(mut dir: Option<&Path>) -> Option<Edition> {
                 if table == "workspace.package"
                     && let Some(("edition", v)) = key_value(line)
                 {
-                    return Edition::from_year(unquote(v));
+                    return Edition::from_manifest_year(unquote(v));
                 }
             }
             if is_workspace {

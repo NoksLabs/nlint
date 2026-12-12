@@ -1,0 +1,2 @@
+// Node starts: `start` is the first significant token, `fullStart` keeps leading comments.
+{ "plugins": ["./items.ts"], "rules": { "items/fn": "warn" } }

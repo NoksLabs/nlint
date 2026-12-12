@@ -116,10 +116,18 @@ error in the editor, not at run time.
 ### Spans of items
 
 An item node (`Fn`, `Struct`, `Enum`, `Impl`, `Trait`, `Mod`, `Use`, `Const`, `Static`, `TypeAlias`, macro
-definitions, fields and variants) starts at its first leading comment or attribute, as in rust-analyzer. So
-for a documented function, `node.start` is the start of its `///` line, and `ctx.text(fnNode)` begins with
-the doc comment. To point at the item itself, report on its name
-(`ctx.children(node).find((c) => c.kind === "Name")`). To read the comments, use `ctx.comments(node)`.
+definitions, fields and variants) owns the comments and doc comments above it, as in rust-analyzer. A node
+has two starts:
+
+- `node.start` is its first significant token: not whitespace, not a comment and not a leading doc comment.
+  For an item that is its first attribute (`#[inline]`) or, without one, its first keyword (`pub`, `fn`).
+  `ctx.report({ node })`, `ctx.text(node)` and the fixer use `start..end`, as do built-in and pattern rules.
+- `node.fullStart` includes the leading comments and doc comments: `/// Docs` starts there.
+  `ctx.tokens(node)` returns the tokens from `fullStart`.
+
+For nodes that are not items the two are the same. So `fixer.remove(fnNode)` leaves the function's doc
+comments behind; to remove them too, remove `{ start: node.fullStart, end: node.end }`. To read the comments,
+use `ctx.comments(node)`.
 
 ### Macros
 
@@ -190,14 +198,15 @@ defineRule({
 | `ctx.closest(node, kind)` | `node` itself or its nearest ancestor of `kind`, or `null`. |
 | `ctx.ofKind(kind)` | Every node of a kind in the file, in source order. |
 | `ctx.call(node)` | `{ receiver, callee, name, args }` of a `MethodCallExpr` or `CallExpr`, else `null` (below). |
-| `ctx.tokens(node)` | The node's tokens, whitespace and comments included (below). |
+| `ctx.tokens(node)` | The node's tokens from `fullStart`, whitespace and comments included (below). |
 | `ctx.comments(node)` | The comments right before the node (below). |
 | `ctx.flow(node)` | The call chain that `node` is a step of, for rules with `meta.needs.flows` (below). |
 | `ctx.report(report)` | Report a problem (below). |
 | `ctx.source` | The whole file. Offsets are UTF-8 bytes, so use `ctx.text` rather than slicing it. |
 | `ctx.types` | Type queries, for rules with `meta.needs.types`. |
 
-Nodes are `{ id, kind, start, end }`, with `start` and `end` as UTF-8 byte offsets.
+Nodes are `{ id, kind, start, end, fullStart }`, with UTF-8 byte offsets. `start` skips an item's leading
+comments; `fullStart` does not (see [Spans of items](#spans-of-items)).
 
 ### Calls
 
@@ -372,24 +381,30 @@ src/main.rs:4:13: warning[local/option-unwrap]: `unwrap()` on `Option<u16>`
 That rule flags `port.unwrap()` on an `Option<u16>`, and leaves `"7".parse::<u32>().unwrap()` (a `Result`)
 alone.
 
-- `ctx.types.typeOf(node)` returns the type as rust-analyzer prints it, or `null` when it is unknown. These
-  are display strings, not canonical names: default type arguments are printed
-  (`Vec<Option<u8>, Global>`, `HashMap<K, V, RandomState>`), names are not qualified, and two crates' `Task`
-  types print the same. Match on a prefix (`type?.startsWith("Option<")`) or use `definition`.
+- `ctx.types.typeOf(node)` returns the type as rust-analyzer prints it, or `null` when it is unknown. Ask
+  about an expression: for a node that is not one (the name `len` in `v.iter().len()`, or its argument list),
+  the answer is `null`, not the type of the enclosing call. Types are display strings, not canonical names:
+  default type arguments are printed (`Vec<Option<u8>, Global>`, `HashMap<K, V, RandomState>`), names are
+  not qualified, and two crates' `Task` types print the same. Match on a prefix
+  (`type?.startsWith("Option<")`) or use `definition`.
 - `ctx.types.definition(node)` returns where the expression's type is defined: `{ path, file, start, end }`,
   or `null`. `path` is the defining module plus the name, as rust-analyzer gives it
   (`alloc::vec::Vec`, `core::option::Option`, `my_crate::task::Task`), so it tells same-named types apart.
   For a generic type it is the outermost named type (`Vec` for `Vec<Task<()>>`); references are looked
   through. `file` is relative to `nlint.json` when the type is in your project, and absolute otherwise (for
-  the standard library and dependencies). Primitive types have no definition (`null`).
+  the standard library and dependencies). Primitive types have no definition (`null`), and, as for
+  `typeOf`, a node that is not an expression has none either.
 - `ctx.types.implements(node, "::core::clone::Clone")` returns `"holds"`, `"notProven"` or `"unknown"`.
-  Never read `"unknown"` as "does not implement". rust-analyzer evaluates the predicate in the context of
-  the file, so it is `"unknown"` when the file cannot name the type or the trait (for example a type that is
-  not imported there), and for many generic standard types.
+  Never read `"unknown"` as "does not implement". It is `"unknown"` whenever rust-analyzer cannot evaluate the
+  question, for example for a type the file does not import (`Duration` without `use std::time::Duration`),
+  a closure or an `impl Trait` type.
 - A rule must set `meta.needs.types: true` to use `ctx.types`; without it, the call throws.
-- rust-analyzer starts only when an enabled rule needs types. When it cannot run (not installed, or the
-  workspace fails to load), type-aware rules are skipped with one note per run and the exit code does not
-  change. Pass `--require-types` to make that an error (exit 2), for CI.
+- rust-analyzer starts only when an enabled rule needs types. If loading the workspace takes more than two
+  seconds, nlint prints a line on stderr saying that it is waiting. When rust-analyzer cannot run (not
+  installed, or the workspace fails to load) or stops during the run, type-aware rules are skipped from then on
+  with one note per run and the exit code does not change. Type questions that rust-analyzer does not answer
+  in time are answered as `null` / `"unknown"` and counted in the same note. Pass `--require-types` to make
+  either case an error (exit 2), for CI.
 - Type-aware rules may run twice per file: a first pass records every type question so that nlint can ask
   rust-analyzer all of them at once, then the real pass answers them. Keep `create` and visitors free of
   side effects.
@@ -491,10 +506,21 @@ a `LetStmt`. Find the path to put in the options with `ctx.types.definition` in 
 
 ## Suppression comments
 
-`// nlint-disable-next-line <rule>` applies to the next line of the file, literally, as in ESLint. An
-attribute or a second comment line between the directive and the code means the directive suppresses
-nothing; it is then reported as `unused-directive` and `nlint fix` removes it. Put the directive directly
-above the line that is reported:
+`// nlint-disable-next-line <rule>` applies to the next line of the file, literally, as in ESLint: put it
+directly above the line where the report starts. A report on a node starts at the node's `start` (see
+[Spans of items](#spans-of-items)), so for a report on a whole item that is its first attribute, or its first
+keyword when it has none. The item's doc comments may come before the directive:
+
+```rust
+/// Reads the key.
+// nlint-disable-next-line local/item-rule -- reported on the `#[inline]` line
+#[inline]
+fn key() -> String { std::env::var("KEY").expect("KEY") }
+```
+
+A report inside the item is on its own line. There, an attribute or a second comment line between the
+directive and that line means the directive suppresses nothing; it is reported as `unused-directive`, and
+`nlint fix` removes it:
 
 ```rust
 #[inline]
@@ -502,8 +528,9 @@ above the line that is reported:
 fn key() -> String { std::env::var("KEY").expect("KEY") }
 ```
 
-For a documented item, the item's report starts at its first doc line (see [Spans of items](#spans-of-items)),
-so report on the item's name, or use `// nlint-disable-line` on the reported line.
+A directive that names a rule which did not run on the file is never reported unused or removed, because
+nothing is known about what it suppresses: a type-aware rule without types (or in the later passes of
+`nlint fix`), plugin rules after a host failure, or a rule that threw.
 
 ## Trust
 
@@ -515,7 +542,13 @@ write.
 
 - A plugin that fails to load (a syntax error, a missing file, a rule name that clashes) stops the run with
   exit 2.
-- A rule that throws is reported as a `plugin-error` diagnostic for that file; other rules still run.
+- A rule that throws, or reports a span outside the file, is reported as a `plugin-error` diagnostic for that
+  file; other rules still run.
+- A plugin host that crashes (for example a plugin calls `process.exit`) or stops answering for 60 seconds is
+  not a lint finding: nlint prints an `error:` line on stderr, skips plugin rules for the rest of the run, and
+  exits with 2. No suppression comment or `plugin-error` severity hides it.
+- Files larger than 8 MiB are not linted by plugin rules; one note on stderr lists them. Built-in and pattern
+  rules still lint them.
 - `console.log` output from plugins goes to stderr. Set `NLINT_PLUGIN_STDERR=0` to silence it.
 - Set `NLINT_NODE` to choose the Node binary. By default, `node` is taken from `PATH`.
 

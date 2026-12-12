@@ -72,7 +72,7 @@ impl RuleObj {
             }
         }
         out.sort_by_key(|m| {
-            let r = doc.range(m.node);
+            let r = doc.significant_range(m.node);
             (r.start, std::cmp::Reverse(r.end), m.node)
         });
         out

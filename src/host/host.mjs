@@ -63,7 +63,9 @@ function main() {
     } else if (m.type === "ask") {
       const id = nextId++;
       waiting.set(id, (answer) => {
-        replies.postMessage(answer);
+        const transfer = [];
+        if (m.method === "file/tree" && answer.result) answer.result = treeBuffers(answer.result, transfer);
+        replies.postMessage(answer, transfer);
         Atomics.store(flag, 0, 1);
         Atomics.notify(flag, 0);
       });
@@ -83,28 +85,72 @@ function main() {
       send({ id: msg.id, result: null });
       process.exit(0);
     }
-    rules.postMessage({ id: msg.id, method: msg.method, params: msg.params });
+    // The tree columns are decoded here and their buffers moved to the Worker, not copied.
+    const transfer = [];
+    if (msg.method === "lintFile" && msg.params?.tree) {
+      msg.params.tree = treeBuffers(msg.params.tree, transfer);
+    }
+    rules.postMessage({ id: msg.id, method: msg.method, params: msg.params }, transfer);
   };
 
-  let buf = Buffer.alloc(0);
+  // Framing: the header is parsed once, body chunks are collected and concatenated once when
+  // the message is complete, so reading is linear in the message size.
+  let head = Buffer.alloc(0); // bytes not yet consumed while no header is parsed
+  let need = -1; // body length of the current message, or -1 while reading the header
+  let chunks = [];
+  let have = 0;
+  const takeBody = (chunk) => {
+    const take = Math.min(need - have, chunk.length);
+    chunks.push(take === chunk.length ? chunk : chunk.subarray(0, take));
+    have += take;
+    if (have < need) return null;
+    const body = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, need);
+    chunks = [];
+    have = 0;
+    need = -1;
+    onMessage(JSON.parse(body.toString("utf8")));
+    return chunk.subarray(take);
+  };
   process.stdin.on("data", (chunk) => {
-    buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
-    for (;;) {
-      const sep = buf.indexOf("\r\n\r\n");
-      if (sep < 0) return;
-      const header = buf.toString("latin1", 0, sep);
-      const m = /content-length:\s*(\d+)/i.exec(header);
+    while (chunk.length > 0) {
+      if (need >= 0) {
+        chunk = takeBody(chunk);
+        if (chunk === null) return;
+        continue;
+      }
+      head = head.length ? Buffer.concat([head, chunk]) : chunk;
+      chunk = Buffer.alloc(0);
+      const sep = head.indexOf("\r\n\r\n");
+      if (sep < 0) {
+        if (head.length > 64 * 1024) fail("message header too long");
+        return;
+      }
+      const m = /content-length:\s*(\d+)/i.exec(head.toString("latin1", 0, sep));
       if (!m) fail("message without Content-Length");
-      const len = Number(m[1]);
-      if (buf.length < sep + 4 + len) return;
-      const body = buf.toString("utf8", sep + 4, sep + 4 + len);
-      buf = buf.subarray(sep + 4 + len);
-      onMessage(JSON.parse(body));
+      need = Number(m[1]);
+      chunk = head.subarray(sep + 4);
+      head = Buffer.alloc(0);
+      if (need === 0) chunk = takeBody(chunk) ?? Buffer.alloc(0);
     }
   });
   // nlint went away: never outlive it.
   process.stdin.on("end", () => process.exit(0));
   process.stdin.on("error", () => process.exit(0));
+}
+
+// The base64 columns of a wire tree as ArrayBuffers, added to `transfer`.
+function treeBuffers(w, transfer) {
+  const out = { ...w };
+  for (const key of ["kind", "parent", "firstTok", "lastTok", "subtreeEnd", "tokStart", "tokKind", "sigTok"]) {
+    if (typeof w[key] !== "string") continue;
+    const b = Buffer.from(w[key], "base64");
+    // Small buffers share Node's pool, which must not be transferred: copy those.
+    const whole = b.byteOffset === 0 && b.buffer.byteLength === b.length;
+    const ab = whole ? b.buffer : b.buffer.slice(b.byteOffset, b.byteOffset + b.length);
+    out[key] = ab;
+    transfer.push(ab);
+  }
+  return out;
 }
 
 function describe(e) {
@@ -343,14 +389,14 @@ async function worker() {
   }
 
   function decodeTree(w) {
-    const u16 = (b64) => {
-      const b = Buffer.from(b64, "base64");
-      return new Uint16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+    // Columns arrive as ArrayBuffers moved from the main thread (base64 is still accepted).
+    const bytes = (c) => {
+      if (c instanceof ArrayBuffer) return c;
+      const b = Buffer.from(c, "base64");
+      return b.buffer.slice(b.byteOffset, b.byteOffset + b.length);
     };
-    const u32 = (b64) => {
-      const b = Buffer.from(b64, "base64");
-      return new Uint32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
-    };
+    const u16 = (c) => new Uint16Array(bytes(c));
+    const u32 = (c) => new Uint32Array(bytes(c));
     const t = {
       kind: u16(w.kind),
       parent: u32(w.parent),
@@ -359,6 +405,8 @@ async function worker() {
       subtreeEnd: u32(w.subtreeEnd),
       tokStart: u32(w.tokStart),
       tokKind: w.tokKind ? u16(w.tokKind) : new Uint16Array(0),
+      // First significant token per node (not whitespace, comments or leading doc comments).
+      sigTok: w.sigTok ? u32(w.sigTok) : null,
       sourceLen: w.sourceLen,
       cache: [],
       byKind: null,
@@ -399,9 +447,12 @@ async function worker() {
       const last = tree.lastTok[id];
       const tokEnd = (i) => (i + 1 < tree.tokStart.length ? tree.tokStart[i + 1] : tree.sourceLen);
       if (tree.tokStart.length === 0 || first > last) {
-        this.start = this.end = tree.tokStart[first] ?? 0;
+        this.start = this.end = this.fullStart = tree.tokStart[first] ?? 0;
       } else {
-        this.start = tree.tokStart[first];
+        // An item owns the comments and doc comments above it; it is reported from its first
+        // significant token (an attribute or a keyword), and `fullStart` keeps the comments.
+        this.fullStart = tree.tokStart[first];
+        this.start = tree.sigTok ? tree.tokStart[tree.sigTok[id]] : this.fullStart;
         this.end = tokEnd(last);
       }
       Object.defineProperty(this, "tree", { value: tree, enumerable: false });
@@ -519,10 +570,14 @@ async function worker() {
         // whitespace and comments in between.
         const t = tree();
         asNode(node);
+        // `sigTok` (nlint's significant start) skips the same tokens as this loop, but equals
+        // the first token when the node has only trivia; then the run ends after the node.
         const first = t.firstTok[node.id];
         const last = t.lastTok[node.id];
-        let sig = first;
-        while (sig <= last && sig < t.tokStart.length && isTrivia(t.tokKind[sig])) sig++;
+        let sig = t.sigTok ? t.sigTok[node.id] : first;
+        if (sig === first && node.kind !== "DocComment") {
+          while (sig <= last && sig < t.tokStart.length && isTrivia(t.tokKind[sig])) sig++;
+        }
         let from = sig;
         while (from > 0 && isTrivia(t.tokKind[from - 1])) from--;
         // Comments on the line of the token before (`x(); // note`) trail that token.

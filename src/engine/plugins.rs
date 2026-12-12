@@ -6,11 +6,14 @@
 //! by the caller's [`TypeBackend`].
 //!
 //! Plugin rules are off until `nlint.json` enables them (as in oxlint). A plugin that cannot
-//! be loaded is a setup error: [`load`] fails and nothing is linted. Failures while linting
-//! become diagnostics of the built-in rule [`PLUGIN_ERROR`], never a crash of nlint: a rule
-//! that throws is reported on the file (at the node being visited, when known); a host that
-//! crashes or hangs is reported once, on the file being linted, and plugin rules are skipped
-//! for the rest of the run.
+//! be loaded is a setup error: [`load`] fails and nothing is linted. A rule that throws or
+//! reports an invalid span is a diagnostic of the built-in rule [`PLUGIN_ERROR`] on the file
+//! (at the node being visited, when known). A host that crashes, hangs or fails a call is not
+//! a lint finding: it is kept in [`Plugins::failures`], which the caller reports on stderr with
+//! exit 2, so no directive or severity can hide it. After a crash or hang, plugin rules are
+//! skipped for the rest of the run.
+//!
+//! Files larger than [`MAX_FILE_BYTES`] are not sent to the host; [`Plugins::note`] lists them.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -32,6 +35,10 @@ pub const PLUGIN_ERROR: &str = "plugin-error";
 
 /// Severity of plugin rules that `nlint.json` does not mention.
 pub const DEFAULT_SEVERITY: Severity = Severity::Off;
+
+/// Files larger than this are not linted by plugin rules (the host holds the source and the
+/// node table of a file in memory at once).
+pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 
 /// PascalCase kind names by kind value (`MethodCallExpr`), sent to the host so that visitor
 /// keys can be resolved. Built from the parser's kind table (rust-analyzer's names).
@@ -66,13 +73,50 @@ pub struct Plugins {
     /// `usesNodes` answer for the previous file (the host fetches it with `file/tree` if a
     /// later file needs it after all).
     send_tree: bool,
-    /// The crash has been reported; plugin rules are skipped from now on.
-    crash_reported: bool,
+    /// The host crashed or hung; plugin rules are skipped from now on.
+    crashed: bool,
+    /// Host failures, one line each, for stderr.
+    failures: Vec<String>,
+    /// Files above `max_file_bytes` that plugin rules skipped.
+    too_large: Vec<String>,
+    max_file_bytes: usize,
     /// The config directory, canonical: `types.definition` files are shown relative to it.
     base: PathBuf,
 }
 
 impl Plugins {
+    /// Host crashes, hangs and failed calls, in order, as `error:` lines for stderr. Any of
+    /// them makes the run fail with exit 2.
+    pub fn failures(&self) -> &[String] {
+        &self.failures
+    }
+
+    /// `plugin rules skipped for N file(s) larger than ...`, if any file was too large.
+    pub fn note(&self) -> Option<String> {
+        let n = self.too_large.len();
+        if n == 0 {
+            return None;
+        }
+        const MIB: usize = 1024 * 1024;
+        let limit = match self.max_file_bytes {
+            b if b % MIB == 0 => format!("{} MiB", b / MIB),
+            b => format!("{b} bytes"),
+        };
+        let files = if n == 1 { "file" } else { "files" };
+        let mut shown = self.too_large[..n.min(3)].join(", ");
+        if n > 3 {
+            shown.push_str(&format!(" and {} more", n - 3));
+        }
+        Some(format!(
+            "plugin rules skipped for {n} {files} larger than {limit}: {shown}"
+        ))
+    }
+
+    /// Changes the size limit (for tests).
+    pub fn set_max_file_bytes(&mut self, bytes: usize) {
+        self.max_file_bytes = bytes;
+    }
+
     /// Asks the host to exit and waits for it.
     pub fn shutdown(&mut self) {
         self.host.shutdown();
@@ -124,8 +168,7 @@ pub fn load(
             needs: Needs::default(),
             kinds: Vec::new(),
             replaced_by: None,
-            docs: "A plugin rule threw, reported an invalid span, or the plugin host crashed."
-                .to_string(),
+            docs: "A plugin rule threw or reported an invalid span.".to_string(),
         },
         check: Check::Builtin,
     });
@@ -209,7 +252,10 @@ pub fn load(
         plugins: Some(Plugins {
             host,
             send_tree: true,
-            crash_reported: false,
+            crashed: false,
+            failures: Vec::new(),
+            too_large: Vec::new(),
+            max_file_bytes: MAX_FILE_BYTES,
             base: crate::types::text::normalize(base),
         }),
     })
@@ -303,7 +349,7 @@ fn lint_inner(
 ) -> Vec<Reported> {
     super::lint_tree(parse, registry, settings, |tree, _| match plugins {
         Some(p) => run_plugins(p, file, tree, registry, settings, types, with_types),
-        None => Vec::new(),
+        None => super::Extra::default(),
     })
 }
 
@@ -332,8 +378,9 @@ pub fn lint_and_fix(
 /// Type information for one run.
 ///
 /// The backend is started on first use (only when some enabled rule needs types) and its
-/// readiness is checked once. When it is not usable, type-aware rules are skipped and
-/// [`Types::note`] says so once for the whole run.
+/// readiness is checked then, and again after each file. When it is not usable, or stops
+/// during the run, type-aware rules are skipped from then on and [`Types::note`] says so once
+/// for the whole run, with the number of queries that timed out.
 ///
 /// Batching: before the real pass over a file, the type-aware rules run once in a recording
 /// pass where `ctx.types.*` answers `null` / `"unknown"` and only records the query; all
@@ -380,6 +427,38 @@ impl Types {
         self.backend.is_some()
     }
 
+    /// After a file: tells the backend the file is done, and checks that the backend is still
+    /// usable. If it is not, the type-aware `rules` count as skipped and types stay off.
+    fn after_file(&mut self, file: &FileRef<'_>, rules: &[&str]) {
+        if self.unusable.is_some() {
+            return;
+        }
+        let Some(backend) = self.backend.as_deref_mut() else {
+            return;
+        };
+        backend.done(file.file);
+        let why = match backend.readiness() {
+            Readiness::Ready | Readiness::Degraded(_) => return,
+            Readiness::Loading => "it is loading the workspace again".to_string(),
+            Readiness::Unavailable(why) => why,
+        };
+        self.unusable = Some(format!(
+            "the type backend stopped while linting {}: {why}",
+            file.path
+        ));
+        self.skipped.extend(rules.iter().map(|n| n.to_string()));
+    }
+
+    /// Type queries that the backend did not answer in time (answered as unknown).
+    pub fn timed_out(&self) -> usize {
+        self.backend.as_ref().map_or(0, |b| b.timed_out())
+    }
+
+    /// Whether type-aware rules could not run fully: some were skipped or queries timed out.
+    pub fn incomplete(&self) -> bool {
+        self.skipped() > 0 || self.timed_out() > 0
+    }
+
     /// The backend, started and ready, or `None` when types cannot be used.
     fn usable(&mut self) -> Option<&mut (dyn TypeBackend + 'static)> {
         if self.unusable.is_some() {
@@ -412,14 +491,27 @@ impl Types {
     }
 
     /// `N type-aware rule(s) skipped: <reason>`, once per run, if any rule was skipped.
+    ///
+    /// Queries that timed out are counted in the same note (or alone, when no rule was
+    /// skipped).
     pub fn note(&self) -> Option<String> {
         let n = self.skipped.len();
+        let t = self.timed_out();
+        let timeouts = format!(
+            "{t} type {} timed out and {} answered as unknown",
+            if t == 1 { "query" } else { "queries" },
+            if t == 1 { "was" } else { "were" }
+        );
         if n == 0 {
-            return None;
+            return (t > 0).then_some(timeouts);
         }
         let why = self.unusable.as_deref().unwrap_or("no type information");
         let rules = if n == 1 { "rule" } else { "rules" };
-        Some(format!("{n} type-aware {rules} skipped: {why}"))
+        let mut note = format!("{n} type-aware {rules} skipped: {why}");
+        if t > 0 {
+            note.push_str(&format!("; {timeouts}"));
+        }
+        Some(note)
     }
 }
 
@@ -431,16 +523,24 @@ fn run_plugins(
     settings: &Settings,
     types: &mut Types,
     with_types: bool,
-) -> Vec<Reported> {
-    if plugins.crash_reported {
-        return Vec::new();
-    }
+) -> super::Extra {
     let rules: Vec<&Rule> = registry
         .rules
         .iter()
         .filter(|r| matches!(r.check, Check::Plugin))
         .filter(|r| settings.severity(registry, &r.meta.name) != Severity::Off)
         .collect();
+    let mut not_run: BTreeSet<String> = BTreeSet::new();
+    let all_rules = |not_run: &mut BTreeSet<String>| {
+        not_run.extend(rules.iter().map(|r| r.meta.name.clone()));
+    };
+    if plugins.crashed {
+        all_rules(&mut not_run);
+        return super::Extra {
+            diagnostics: Vec::new(),
+            not_run,
+        };
+    }
     let type_aware: Vec<&str> = rules
         .iter()
         .filter(|r| r.meta.needs.types)
@@ -452,13 +552,29 @@ fn run_plugins(
             .skipped
             .extend(type_aware.iter().map(|n| n.to_string()));
     }
+    if !types_ok {
+        not_run.extend(type_aware.iter().map(|n| n.to_string()));
+    }
     let enabled: Vec<&str> = rules
         .iter()
         .filter(|r| types_ok || !r.meta.needs.types)
         .map(|r| r.meta.name.as_str())
         .collect();
     if enabled.is_empty() {
-        return Vec::new();
+        return super::Extra {
+            diagnostics: Vec::new(),
+            not_run,
+        };
+    }
+    if tree.source.len() > plugins.max_file_bytes {
+        if !plugins.too_large.iter().any(|p| p == target.path) {
+            plugins.too_large.push(target.path.to_string());
+        }
+        all_rules(&mut not_run);
+        return super::Extra {
+            diagnostics: Vec::new(),
+            not_run,
+        };
     }
     let error_severity = settings.severity(registry, PLUGIN_ERROR);
     let source = tree.source.as_str();
@@ -536,6 +652,9 @@ fn run_plugins(
         }
     };
     let result = plugins.host.call("lintFile", params, &mut on_request);
+    if types_ok {
+        types.after_file(&target, &type_aware);
+    }
     let error = |span: Span, message: String| {
         (
             directives::builtin(PLUGIN_ERROR, span, message),
@@ -545,12 +664,25 @@ fn run_plugins(
     let zero = Span { start: 0, end: 0 };
     let result = match result {
         Ok(r) => r,
-        Err(e) if plugins.host.dead().is_some() => {
-            plugins.crash_reported = true;
-            let msg = format!("plugin host crashed: {e}; plugin rules are skipped from here on");
-            return vec![error(zero, msg)];
+        Err(e) => {
+            // A host failure is not a lint finding: the caller reports it on stderr (exit 2).
+            let failure = if plugins.host.dead().is_some() {
+                plugins.crashed = true;
+                format!(
+                    "the plugin host stopped while linting {}: {e}; plugin rules were skipped \
+                     for the rest of the run",
+                    target.path
+                )
+            } else {
+                format!("the plugin host failed on {}: {e}", target.path)
+            };
+            plugins.failures.push(failure);
+            all_rules(&mut not_run);
+            return super::Extra {
+                diagnostics: Vec::new(),
+                not_run,
+            };
         }
-        Err(e) => return vec![error(zero, format!("plugin host error: {e}"))],
     };
     plugins.send_tree = result
         .get("usesNodes")
@@ -589,8 +721,15 @@ fn run_plugins(
             .unwrap_or_default();
         let span = wire_span(e.get("span"), source).unwrap_or(zero);
         out.push(error(span, format!("rule `{rule}` threw: {message}{at}")));
+        // A rule that threw did not finish: what its directives suppress is unknown.
+        if enabled.contains(&rule) {
+            not_run.insert(rule.to_string());
+        }
     }
-    out
+    super::Extra {
+        diagnostics: out,
+        not_run,
+    }
 }
 
 /// The `lintFile` request for `rules` over `tree`. `record` asks for the recording pass.

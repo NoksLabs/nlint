@@ -23,11 +23,28 @@ Options:
   -V, --version  Print version
 ";
 
-const SUBCOMMANDS: [&str; 5] = ["check", "fix", "init", "upgrade", "dev"];
+/// Stack size of the thread that runs every command. The parser and the tree walks recurse
+/// with the nesting depth of the input (bounded by the grammar's depth limit); a fixed stack
+/// makes that limit safe on every platform (Windows gives the main thread only 1 MB).
+const STACK_SIZE: usize = 64 * 1024 * 1024;
 
 /// Runs the CLI with `args` (without the program name) and returns the exit code.
 pub fn run(args: impl IntoIterator<Item = String>) -> u8 {
     let args: Vec<String> = args.into_iter().collect();
+    let worker = std::thread::Builder::new()
+        .name("nlint".to_string())
+        .stack_size(STACK_SIZE);
+    match worker.spawn(move || dispatch(args)) {
+        // A panic has already been printed by the panic hook; 101 is Rust's exit code for it.
+        Ok(handle) => handle.join().unwrap_or(101),
+        Err(e) => {
+            eprintln!("nlint: cannot start the worker thread: {e}");
+            2
+        }
+    }
+}
+
+fn dispatch(args: Vec<String>) -> u8 {
     let Some(first) = args.first() else {
         eprint!("{HELP}");
         return 2;
@@ -46,10 +63,6 @@ pub fn run(args: impl IntoIterator<Item = String>) -> u8 {
         "init" => crate::host::init_main(&args[1..]),
         "dev" => run_dev(&args[1..]),
         "upgrade" => upgrade::main(&args[1..]),
-        cmd if SUBCOMMANDS.contains(&cmd) => {
-            eprintln!("nlint: `{cmd}` is not implemented yet");
-            2
-        }
         other => {
             eprintln!("nlint: unknown command `{other}`\n\nRun `nlint --help` for usage.");
             2

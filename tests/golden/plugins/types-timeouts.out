@@ -1,0 +1,14 @@
+rules:
+  t/type-of-call group=plugin fixable=- types=true default=off
+report:
+src/a.rs:2:5: warning[t/type-of-call]: call of type Fake<`f()`>
+src/a.rs:3:5: warning[t/type-of-call]: call of type Fake<`g()`>
+src/b.rs:2:5: warning[t/type-of-call]: call of type Fake<`f()`>
+3 problems (0 errors, 3 warnings)
+note: 1 type query timed out and was answered as unknown
+types:
+  src/a.rs: typeOf 13..16 -> Type("Fake<`f()`>")
+  src/a.rs: typeOf 22..25 -> Type("Fake<`g()`>")
+  src/b.rs: typeOf 13..16 -> Type("Fake<`f()`>")
+  src/b.rs: typeOf 22..25 -> Unknown (timed out)
+host process: exited

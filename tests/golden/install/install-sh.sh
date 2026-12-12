@@ -6,7 +6,7 @@
 # Builds fake releases from BINARY (an nlint build for this machine) in a temporary directory,
 # serves them with `python3 -m http.server` on a free loopback port, and runs install.sh and
 # `nlint upgrade` against them through NLINT_DOWNLOAD_BASE: a good release, a corrupted binary,
-# a SHA256SUMS without the entry, a missing asset and bad settings. The transcript, with paths,
+# a SHA256SUMS without the entry, a missing asset, a binary that does not run and bad settings. The transcript, with paths,
 # ports, hashes and the version masked, must equal tests/golden/install/install-sh.out.
 # Needs curl, python3 and sha256sum or shasum.
 
@@ -50,9 +50,10 @@ if [ "$os" = apple-darwin ] && [ "$arch" = x86_64 ] && [ "$(sysctl -n hw.optiona
 fi
 asset="nlint-$arch-$os"
 
-# Releases: good, bad (binary corrupted after hashing), nosum (no entry), empty (SHA256SUMS only).
+# Releases: good, bad (binary corrupted after hashing), nosum (no entry), empty (SHA256SUMS only),
+# broken (a correctly hashed binary that fails to run).
 srv="$work/srv"
-mkdir -p "$srv/good" "$srv/bad" "$srv/nosum" "$srv/empty"
+mkdir -p "$srv/good" "$srv/bad" "$srv/nosum" "$srv/empty" "$srv/broken"
 cp "$bin" "$srv/good/$asset"
 (cd "$srv/good" && sha "$asset" >SHA256SUMS)
 cp "$srv/good/$asset" "$srv/good/SHA256SUMS" "$srv/bad/"
@@ -60,6 +61,8 @@ printf 'corrupted' >>"$srv/bad/$asset"
 cp "$bin" "$srv/nosum/$asset"
 (cd "$srv/nosum" && sha "$asset" | sed 's/  nlint-/  other-/' >SHA256SUMS)
 cp "$srv/good/SHA256SUMS" "$srv/empty/"
+printf '#!/bin/sh\nexit 1\n' >"$srv/broken/$asset"
+(cd "$srv/broken" && sha "$asset" >SHA256SUMS)
 
 python3 -I -u -m http.server 0 --bind 127.0.0.1 --directory "$srv" >"$work/server.log" 2>&1 &
 server_pid=$!
@@ -114,20 +117,31 @@ step "SHA256SUMS without the entry is refused" \
     NLINT_DOWNLOAD_BASE="$base/nosum" NLINT_INSTALL_DIR="$work/b" $shell "$install"
 step "missing asset" NLINT_DOWNLOAD_BASE="$base/empty" NLINT_INSTALL_DIR="$work/b" $shell "$install"
 listing b
+step "a binary that does not run is refused and the old one is kept" \
+    NLINT_DOWNLOAD_BASE="$base/broken" NLINT_INSTALL_DIR="$work/a" $shell "$install"
+step "kept --version" "$work/a/nlint" --version
+listing a
 step "plain http off loopback is refused" \
     NLINT_DOWNLOAD_BASE="http://example.com/nlint" NLINT_INSTALL_DIR="$work/b" $shell "$install"
+step "http with user info is refused" \
+    NLINT_DOWNLOAD_BASE="$base@example.com/good" NLINT_INSTALL_DIR="$work/b" $shell "$install"
+step "a version with a path is refused" \
+    NLINT_DOWNLOAD_BASE="$base/good" NLINT_INSTALL_DIR="$work/b" $shell "$install" v0/../x
 step "bad version" NLINT_DOWNLOAD_BASE="$base/good" NLINT_INSTALL_DIR="$work/b" $shell "$install" next
 step "unknown option" $shell "$install" --force
 
-# nlint upgrade against the same releases, on a copy so the original binary is untouched.
-mkdir -p "$work/u"
+# nlint upgrade against the same releases, on a copy so the original binary is untouched. Its
+# downloads go to a private directory under TMPDIR, which must be empty again afterwards.
+mkdir -p "$work/u" "$work/tmp"
 cp "$bin" "$work/u/nlint"
-step "upgrade when already current" NLINT_DOWNLOAD_BASE="$base/good" "$work/u/nlint" upgrade
-step "upgrade refuses a corrupted binary" NLINT_DOWNLOAD_BASE="$base/bad" "$work/u/nlint" upgrade --version 1.2.3
+step "upgrade when already current" NLINT_DOWNLOAD_BASE="$base/good" TMPDIR="$work/tmp" "$work/u/nlint" upgrade
+step "upgrade refuses a corrupted binary" NLINT_DOWNLOAD_BASE="$base/bad" TMPDIR="$work/tmp" "$work/u/nlint" upgrade --version 1.2.3
 printf 'stale' >>"$work/u/nlint"
-step "upgrade replaces a different binary" NLINT_DOWNLOAD_BASE="$base/good" "$work/u/nlint" upgrade --version=v1.2.3
+step "upgrade refuses a binary that does not run" NLINT_DOWNLOAD_BASE="$base/broken" TMPDIR="$work/tmp" "$work/u/nlint" upgrade
+step "upgrade replaces a different binary" NLINT_DOWNLOAD_BASE="$base/good" TMPDIR="$work/tmp" "$work/u/nlint" upgrade --version=v1.2.3
 step "upgraded --version" "$work/u/nlint" --version
 listing u
+listing tmp
 step "upgrade without the entry" NLINT_DOWNLOAD_BASE="$base/nosum" "$work/u/nlint" upgrade
 step "upgrade with a missing asset" NLINT_DOWNLOAD_BASE="$base/empty" "$work/u/nlint" upgrade
 step "upgrade with a bad version" "$work/u/nlint" upgrade --version next

@@ -1,7 +1,8 @@
 name: Release
 
 # Pushing a `v*` tag builds one static binary per target, smoke-tests each on its own runner,
-# writes SHA256SUMS, installs from the release files with install.sh, and publishes the release.
+# writes SHA256SUMS, installs from the release files with install.sh, attests build provenance,
+# and publishes the release. Actions are pinned by commit; the comment names the release.
 
 on:
   push:
@@ -46,7 +47,7 @@ jobs:
       EXE: ${{ matrix.exe }}
       RUSTFLAGS: ${{ matrix.rustflags }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Check that the tag matches the Cargo.toml version
         run: |
@@ -60,6 +61,11 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add "$TARGET"
+
+      - name: Install Node (minimum for plugins, for the plugin goldens)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
 
       - name: Install musl-tools
         if: contains(matrix.target, 'linux-musl')
@@ -87,16 +93,26 @@ jobs:
           test "$status" = 1
           grep -q 'error\[unused-directive\]' "$RUNNER_TEMP/smoke.out"
 
-          # The golden suites, run by the release binary.
+          # All golden suites (the list in `just t`), run by the release binary.
           "$bin" dev json --golden tests/golden/json
           "$bin" dev glob --golden tests/golden/glob
           "$bin" dev config --golden tests/golden/config
           "$bin" dev directives --golden tests/golden/directives
           "$bin" dev check --golden tests/golden/check
+          "$bin" dev pattern --golden tests/golden/pattern
+          "$bin" dev flow --golden tests/golden/flow
+          "$bin" dev check --golden tests/golden/flow/check
+          "$bin" dev parse --golden tests/golden/syntax
           "$bin" dev upgrade --golden tests/golden/install/upgrade
+          "$bin" dev plugins --golden tests/golden/plugins
+          NLINT_RUST_ANALYZER=/nonexistent "$bin" dev types tests/golden/types/unavailable.rs 37 38 \
+            --implements ::core::clone::Clone --locations >"$RUNNER_TEMP/types-unavailable.out"
+          diff -u tests/golden/types/unavailable.out "$RUNNER_TEMP/types-unavailable.out"
 
-          # install.sh and `nlint upgrade` against a fake release of this binary.
-          if [ "$RUNNER_OS" != Windows ]; then
+          # install.sh / install.ps1 and `nlint upgrade` against a fake release of this binary.
+          if [ "$RUNNER_OS" = Windows ]; then
+            pwsh -NoProfile -File tests/golden/install/install-ps1.ps1 "$(cygpath -w "$bin")"
+          else
             sh tests/golden/install/install-sh.sh "$bin"
           fi
 
@@ -105,7 +121,7 @@ jobs:
           mkdir -p dist
           cp "target/$TARGET/release/nlint$EXE" "dist/nlint-$TARGET$EXE"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nlint-${{ matrix.target }}
           path: dist/nlint-${{ matrix.target }}${{ matrix.exe }}
@@ -118,10 +134,13 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      # Build provenance attestation (OIDC token and attestation store).
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: nlint-*
           path: dist
@@ -147,6 +166,18 @@ jobs:
           NLINT_DOWNLOAD_BASE=http://127.0.0.1:8765 NLINT_INSTALL_DIR="$RUNNER_TEMP/bin" \
             sh install.sh "$GITHUB_REF_NAME"
           test "$("$RUNNER_TEMP/bin/nlint" --version)" = "nlint ${GITHUB_REF_NAME#v}"
+
+      # Lets users check that an asset was built by this workflow from this tag:
+      # `gh attestation verify nlint-<target> --repo NoksLabs/nlint`. Attestations need a public
+      # repository (or GitHub Enterprise Cloud), so the step is skipped while the repository is private.
+      - name: Attest build provenance
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/nlint-*
+            install.sh
+            install.ps1
 
       - name: Create the GitHub release
         env:

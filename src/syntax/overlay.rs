@@ -181,6 +181,17 @@ impl Overlay {
         main.tok_start[toks.start as usize] as usize..main.token_range(toks.end - 1).end
     }
 
+    /// Byte range of overlay node `node` from its first significant token, as
+    /// [`Tree::significant_range`].
+    pub fn significant_range(&self, main: &Tree, node: NodeId) -> Range<usize> {
+        let full = self.range(main, node);
+        let kind = Kind(self.node_kind[node.0 as usize]);
+        match super::tree::significant_token(main, self.node_tokens(node), kind) {
+            Some(t) => main.tok_start[t as usize] as usize..full.end,
+            None => full,
+        }
+    }
+
     /// Source text of overlay node `node`.
     pub fn text<'a>(&self, main: &'a Tree, node: NodeId) -> &'a str {
         &main.source[self.range(main, node)]
@@ -198,11 +209,6 @@ impl Overlay {
             next = self.node_subtree_end[id as usize];
             Some(NodeId(id))
         })
-    }
-
-    /// The overlay root for `MACRO_CALL` node `call`, if any.
-    pub fn for_call(&self, call: CallSite) -> Option<NodeId> {
-        self.macros.iter().find(|m| m.call == call).map(|m| m.root)
     }
 
     /// A copy of `main` with the overlay spliced in: each overlay root becomes the last child of

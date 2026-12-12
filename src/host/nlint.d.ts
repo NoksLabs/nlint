@@ -43,6 +43,12 @@ declare module "nlint" {
   export interface SyntaxNode extends Span {
     readonly id: number;
     readonly kind: NodeKind;
+    /**
+     * `start` is the node's first significant token: an item (`Fn`, `Struct`, ...) owns the
+     * comments and doc comments above it, and starts at its first attribute or keyword.
+     * `fullStart` includes those comments; it equals `start` for most other nodes.
+     */
+    readonly fullStart: number;
   }
 
   /** A token, trivia included. */

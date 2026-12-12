@@ -254,23 +254,21 @@ impl Config {
     pub fn check_rule_names(&self, registry: &Registry) -> Vec<Reported> {
         let settings = self.settings_for("");
         let mut out = Vec::new();
-        // The n-th setting of a name points at the n-th occurrence of `"name"` in the text.
-        let mut seen: Vec<&str> = Vec::new();
+        // Settings in order (top-level `rules`, then each override's) and the keys of those
+        // objects in the text, in the same order.
+        let (top, nested) = rule_keys(&self.source);
+        let n_nested: usize = self.overrides.iter().map(|o| o.rules.len()).sum();
+        let spans: Vec<Span> = if top.len() == self.rules.len() && nested.len() == n_nested {
+            top.into_iter().chain(nested).collect()
+        } else {
+            Vec::new()
+        };
         let names = self
             .rules
             .iter()
             .chain(self.overrides.iter().flat_map(|o| &o.rules));
-        for r in names {
-            let quoted = format!("\"{}\"", r.name);
-            let nth = seen.iter().filter(|&&n| n == r.name).count();
-            seen.push(&r.name);
-            let span = match self.source.match_indices(&quoted).nth(nth) {
-                Some((i, _)) => Span {
-                    start: i as u32,
-                    end: (i + quoted.len()) as u32,
-                },
-                None => Span { start: 0, end: 0 },
-            };
+        for (i, r) in names.enumerate() {
+            let span = spans.get(i).copied().unwrap_or(Span { start: 0, end: 0 });
             let (rule, message) = match registry.get(&r.name) {
                 None => (UNKNOWN_RULE, unknown_message(&r.name)),
                 Some(rule) if rule.meta.replaced_by.is_some() => (
@@ -287,4 +285,67 @@ impl Config {
         out.sort_by_key(|(d, _)| d.span);
         out
     }
+}
+
+/// Spans of the quoted keys of the top-level `rules` object and of `overrides[].rules`, in
+/// text order. Comments and string contents are skipped, so a rule name that also appears
+/// in a comment, a message or an option is not mistaken for the setting.
+fn rule_keys(src: &str) -> (Vec<Span>, Vec<Span>) {
+    // The key that opened each enclosing container (`None` for arrays and the top object).
+    let mut stack: Vec<Option<String>> = Vec::new();
+    let mut last_key: Option<String> = None;
+    let (mut top, mut nested) = (Vec::new(), Vec::new());
+    let b = src.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                i = src[i..].find('\n').map_or(b.len(), |n| i + n);
+                continue;
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i = src[i + 2..].find("*/").map_or(b.len(), |n| i + 2 + n + 2);
+                continue;
+            }
+            b'"' => {
+                let start = i;
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                let end = (i + 1).min(b.len());
+                i = end;
+                // A key when the next significant character is `:`.
+                let rest = src[end..].trim_start();
+                if rest.starts_with(':') {
+                    let key = src[start + 1..end.saturating_sub(1).max(start + 1)].to_string();
+                    let span = Span {
+                        start: start as u32,
+                        end: end as u32,
+                    };
+                    let in_rules = stack.last().is_some_and(|k| k.as_deref() == Some("rules"));
+                    if in_rules && stack.len() == 2 {
+                        top.push(span);
+                    } else if in_rules
+                        && stack.len() == 4
+                        && stack[1].as_deref() == Some("overrides")
+                    {
+                        nested.push(span);
+                    }
+                    last_key = Some(key);
+                }
+                continue;
+            }
+            b'{' => stack.push(last_key.take()),
+            b'[' => stack.push(last_key.take()),
+            b'}' | b']' => {
+                stack.pop();
+                last_key = None;
+            }
+            b',' => last_key = None,
+            _ => {}
+        }
+        i += 1;
+    }
+    (top, nested)
 }

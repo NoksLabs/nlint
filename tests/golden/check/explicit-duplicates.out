@@ -1,0 +1,6 @@
+$ nlint check src/a.rs ./src/../src/a.rs notes.md
+src/a.rs:1:13: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+1 problem (0 errors, 1 warning)
+stderr: nlint: note: notes.md: not a .rs file, skipped
+exit: 0

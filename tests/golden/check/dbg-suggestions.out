@@ -1,0 +1,14 @@
+$ nlint check
+src/lib.rs:2:13: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `(a + b)`
+src/lib.rs:3:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `a + b`
+src/lib.rs:4:13: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `"a,b"`
+src/lib.rs:5:13: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x.y(1, 2)[0]?`
+src/lib.rs:6:13: warning[nlint/dbg-macro]: `dbg!` left in the code
+src/lib.rs:7:13: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `a`
+6 problems (0 errors, 6 warnings)
+exit: 0

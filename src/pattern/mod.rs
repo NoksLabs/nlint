@@ -9,7 +9,10 @@
 //!
 //! Matching follows ast-grep's "smart" strictness: whitespace, comments and doc comments are
 //! ignored on both sides, every other node and token of the pattern must match, tokens compare
-//! by text, and a metavariable used twice must capture the same tokens both times.
+//! by text, and a metavariable used twice must capture the same tokens both times. Commas
+//! outside token trees are ignored too, so `foo($A)` matches rustfmt's multi-line `foo(\n a,\n)`
+//! and `foo($A, $$$REST)` matches `foo(1)`. A match is reported from the node's first
+//! significant token (after the comments and doc comments an item owns).
 //!
 //! Rules combine a `pattern` and/or a `kind` with the relations `inside`, `has` and `not`
 //! (ast-grep semantics, `stopBy: "neighbor" | "end" | <rule>`, default `neighbor`). Matching
@@ -222,7 +225,7 @@ pub fn lint(rule: &PatternRule, parse: &Parse, index: &NodeIndex) -> Vec<Diagnos
         .find_all(&doc, index)
         .into_iter()
         .map(|m| {
-            let range = doc.range(m.node);
+            let range = doc.significant_range(m.node);
             Diagnostic {
                 rule: rule.id.clone(),
                 span: Span {

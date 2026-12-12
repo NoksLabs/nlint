@@ -16,7 +16,7 @@ pub mod plugins;
 pub mod rules;
 pub mod syntax_api;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 pub use rules::{Registry, Rule};
 pub use syntax_api::Kind;
@@ -132,10 +132,14 @@ impl LineIndex {
         (self.starts.partition_point(|&s| s <= offset) - 1) as u32
     }
 
-    /// 1-based line and 1-based column in Unicode scalar values.
+    /// 1-based line and 1-based column in Unicode scalar values. A byte order mark at the
+    /// start of the file is not counted, as editors do not show it.
     pub fn line_col(&self, source: &str, offset: u32) -> (u32, u32) {
         let line = self.line(offset);
-        let start = self.starts[line as usize] as usize;
+        let mut start = self.starts[line as usize] as usize;
+        if line == 0 && source.starts_with('\u{feff}') && offset as usize >= 3 {
+            start = 3;
+        }
         let end = (offset as usize).min(source.len());
         let col = source
             .get(start..end)
@@ -177,7 +181,17 @@ pub fn lint(
     settings: &Settings,
 ) -> Vec<Reported> {
     let parse = syntax_api::parse_with(source, edition, &settings.macros);
-    lint_tree(&parse, registry, settings, |_, _| Vec::new())
+    lint_tree(&parse, registry, settings, |_, _| Extra::default())
+}
+
+/// What the plugin rules add to a lint of one file.
+#[derive(Debug, Default)]
+pub struct Extra {
+    pub diagnostics: Vec<Reported>,
+    /// Enabled rules that did not run on this file (type-aware rules without types, plugin
+    /// rules after a host failure). Directives that name them are neither reported as unused
+    /// nor removed: nothing is known about what they suppress.
+    pub not_run: BTreeSet<String>,
 }
 
 /// [`lint`] over a parsed file, adding the diagnostics of `extra` (plugin rules) before
@@ -187,7 +201,7 @@ pub fn lint_tree(
     parse: &syntax_api::Parse,
     registry: &Registry,
     settings: &Settings,
-    extra: impl FnOnce(&syntax_api::Tree, &syntax_api::NodeIndex) -> Vec<Reported>,
+    extra: impl FnOnce(&syntax_api::Tree, &syntax_api::NodeIndex) -> Extra,
 ) -> Vec<Reported> {
     let tree = &parse.tree;
     let (source, index) = (tree.source.as_str(), syntax_api::index(tree));
@@ -231,9 +245,29 @@ pub fn lint_tree(
             (d, severity)
         }));
     }
-    raw.extend(extra(all, all_index));
+    let parse_error = settings.severity(registry, rules::PARSE_ERROR);
+    if parse_error != Severity::Off
+        && let Some(first) = parse.errors.iter().min_by_key(|e| e.offset)
+    {
+        let n = parse.errors.len();
+        let more = match n {
+            1 => String::new(),
+            _ => format!(" ({} more in this file)", n - 1),
+        };
+        let at = Span {
+            start: first.offset,
+            end: first.offset,
+        };
+        let message = format!("syntax error: {}{more}", first.message);
+        raw.push((
+            directives::builtin(rules::PARSE_ERROR, at, message),
+            parse_error,
+        ));
+    }
+    let extra = extra(all, all_index);
+    raw.extend(extra.diagnostics);
     let comments = comment_spans(tree);
-    finish(source, &comments, raw, registry, settings)
+    finish(source, &comments, raw, &extra.not_run, registry, settings)
 }
 
 /// Spans of the comment tokens of `tree`.
@@ -249,17 +283,27 @@ pub fn comment_spans(tree: &syntax_api::Tree) -> Vec<Span> {
 }
 
 /// Applies directives to `raw` and sorts. Shared by [`lint`] and `nlint dev directives`.
+/// Directives that name a rule in `not_run` are never reported as unused.
 pub fn finish(
     source: &str,
     comments: &[Span],
     raw: Vec<Reported>,
+    not_run: &BTreeSet<String>,
     registry: &Registry,
     settings: &Settings,
 ) -> Vec<Reported> {
     let lines = LineIndex::new(source);
     let mut dirs = directives::parse(source, comments);
     let severity_of = |name: &str| settings.severity(registry, name);
-    let mut out = directives::apply(source, &lines, &mut dirs, raw, registry, &severity_of);
+    let mut out = directives::apply(
+        source,
+        &lines,
+        &mut dirs,
+        raw,
+        not_run,
+        registry,
+        &severity_of,
+    );
     out.sort_by(|a, b| {
         (a.0.span, &a.0.rule, &a.0.message).cmp(&(b.0.span, &b.0.rule, &b.0.message))
     });
@@ -287,7 +331,7 @@ pub fn lint_and_fix(
 ) -> Fixed {
     fix_loop(source, |text| {
         let parse = syntax_api::parse_with(text, edition, &settings.macros);
-        let diags = lint_tree(&parse, registry, settings, |_, _| Vec::new());
+        let diags = lint_tree(&parse, registry, settings, |_, _| Extra::default());
         (diags, parse.errors.len())
     })
 }

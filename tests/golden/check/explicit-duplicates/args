@@ -1,0 +1,1 @@
+check src/a.rs ./src/../src/a.rs notes.md
