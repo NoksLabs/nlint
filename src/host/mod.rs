@@ -517,8 +517,12 @@ impl Drop for Host {
     }
 }
 
-/// `nlint init`: writes `nlint.json` if it does not exist and `nlint.d.ts` (rewritten when it
-/// differs from the embedded copy). Messages go to `out`.
+/// Where `nlint init` puts `nlint.d.ts` and the `plugins/` folder, relative to the repo root.
+pub const TOOLING_DIR: &str = "tooling/nlint";
+
+/// `nlint init`: writes `nlint.json` in `dir` if it does not exist, and `nlint.d.ts` in
+/// `tooling/nlint/` (rewritten when it differs from the embedded copy), and creates
+/// `tooling/nlint/plugins/`. Messages go to `out`.
 pub fn init(dir: &Path, out: &mut String) -> Result<(), String> {
     let config = dir.join(crate::config::FILE_NAME);
     if config.exists() {
@@ -527,18 +531,25 @@ pub fn init(dir: &Path, out: &mut String) -> Result<(), String> {
         write_file(&config, STARTER_CONFIG)?;
         out.push_str("created nlint.json\n");
     }
-    let dts = dir.join("nlint.d.ts");
+    let tooling = dir.join(TOOLING_DIR);
+    let plugins = tooling.join("plugins");
+    if !plugins.is_dir() {
+        std::fs::create_dir_all(&plugins)
+            .map_err(|e| format!("cannot create {}: {e}", plugins.display()))?;
+        out.push_str(&format!("created {TOOLING_DIR}/plugins/\n"));
+    }
+    let dts = tooling.join("nlint.d.ts");
     match std::fs::read_to_string(&dts) {
         Ok(old) if old.replace("\r\n", "\n") == DTS => {
-            out.push_str("nlint.d.ts is up to date\n");
+            out.push_str(&format!("{TOOLING_DIR}/nlint.d.ts is up to date\n"));
         }
         Ok(_) => {
             write_file(&dts, DTS)?;
-            out.push_str("updated nlint.d.ts\n");
+            out.push_str(&format!("updated {TOOLING_DIR}/nlint.d.ts\n"));
         }
         Err(_) => {
             write_file(&dts, DTS)?;
-            out.push_str("created nlint.d.ts\n");
+            out.push_str(&format!("created {TOOLING_DIR}/nlint.d.ts\n"));
         }
     }
     Ok(())
@@ -546,7 +557,8 @@ pub fn init(dir: &Path, out: &mut String) -> Result<(), String> {
 
 /// The `nlint.json` written by `nlint init`.
 pub const STARTER_CONFIG: &str = r#"{
-  // Plugins: TypeScript files whose default export is definePlugin(...). See nlint.d.ts.
+  // Plugins: TypeScript files whose default export is definePlugin(...), kept in
+  // tooling/nlint/plugins/, e.g. "./tooling/nlint/plugins/local.ts". Types: tooling/nlint/nlint.d.ts.
   "plugins": [],
   // "off", "warn", "error", or ["warn", { ...options }].
   "rules": {

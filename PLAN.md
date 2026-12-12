@@ -137,7 +137,8 @@ nlint (one binary, std only)
 
 ### Plugin host
 - `host.mjs` and `nlint.d.ts` are embedded with `include_str!`. `host.mjs` is written to a cache directory keyed
-  by its hash and run with `node`. `nlint init` writes `nlint.d.ts` into the project.
+  by its hash and run with `node`. `nlint init` writes `nlint.json` at the repo root, and
+  `nlint.d.ts` and an empty `plugins/` folder into `tooling/nlint/`.
 - **Protocol:** Content-Length JSON over stdio.
   - At startup, `init` returns the rules and their metadata, then `configure` sends the rule options.
   - For each file, `lintFile` carries the source, the matches and flows, and a columnar node table (base64

@@ -1,12 +1,14 @@
 $ nlint init  (run 1)
 created nlint.json
-created nlint.d.ts
+created tooling/nlint/plugins/
+created tooling/nlint/nlint.d.ts
 $ nlint init  (run 2)
 nlint.json exists, left unchanged
-nlint.d.ts is up to date
+tooling/nlint/nlint.d.ts is up to date
 === nlint.json
 {
-  // Plugins: TypeScript files whose default export is definePlugin(...). See nlint.d.ts.
+  // Plugins: TypeScript files whose default export is definePlugin(...), kept in
+  // tooling/nlint/plugins/, e.g. "./tooling/nlint/plugins/local.ts". Types: tooling/nlint/nlint.d.ts.
   "plugins": [],
   // "off", "warn", "error", or ["warn", { ...options }].
   "rules": {
@@ -15,5 +17,6 @@ nlint.d.ts is up to date
   },
   "ignore": []
 }
-=== nlint.d.ts: same as the embedded copy
+=== tooling/nlint/nlint.d.ts: same as the embedded copy
+=== tooling/nlint/plugins/ is a directory: true
 nlint.json parses

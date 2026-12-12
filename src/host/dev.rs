@@ -213,13 +213,19 @@ fn init_case(dir: &Path) -> Result<String, String> {
     }
     let config = fs::read_to_string(dir.join(config::FILE_NAME)).unwrap_or_default();
     out.push_str(&format!("=== nlint.json\n{config}"));
-    let dts = fs::read_to_string(dir.join("nlint.d.ts")).unwrap_or_default();
+    let dts =
+        fs::read_to_string(dir.join(super::TOOLING_DIR).join("nlint.d.ts")).unwrap_or_default();
     let same = if dts == super::DTS {
         "same as the embedded copy"
     } else {
         "DIFFERENT from the embedded copy"
     };
-    out.push_str(&format!("=== nlint.d.ts: {same}\n"));
+    out.push_str(&format!("=== {}/nlint.d.ts: {same}\n", super::TOOLING_DIR));
+    let plugins = dir.join(super::TOOLING_DIR).join("plugins").is_dir();
+    out.push_str(&format!(
+        "=== {}/plugins/ is a directory: {plugins}\n",
+        super::TOOLING_DIR
+    ));
     match config::parse(&config) {
         Ok(_) => out.push_str("nlint.json parses\n"),
         Err(e) => out.push_str(&format!("nlint.json does not parse: {e}\n")),

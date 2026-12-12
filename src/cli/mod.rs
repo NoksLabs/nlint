@@ -14,7 +14,7 @@ Usage: nlint <COMMAND> [OPTIONS]
 Commands:
   check      Lint files and report diagnostics (check [PATHS] [--fix] [--format text|json] [--config FILE])
   fix        Lint files and apply safe fixes (same as check --fix)
-  init       Create nlint.json and nlint.d.ts
+  init       Create nlint.json, tooling/nlint/nlint.d.ts and tooling/nlint/plugins/
   upgrade    Replace this binary with the latest release
   dev        Developer tools (dev json|glob|config|directives|check|types|parse|pattern|upgrade|plugins|flow ...)
 
