@@ -1,0 +1,1 @@
+{ "rules": { "nlint/unwrap-used": "error" } }

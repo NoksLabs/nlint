@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::config::{self, Config};
 use crate::engine::output::{self, FileReport, Summary};
+use crate::engine::syntax_api::Editions;
 use crate::engine::{self, Registry, Reported, Severity};
 
 pub const USAGE: &str = "\
@@ -142,6 +143,7 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
         }
     }
     let mut fixed = 0;
+    let mut editions = Editions::default();
     for file in &files {
         let shown = display(file, cwd);
         let source = match fs::read_to_string(file) {
@@ -153,8 +155,9 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
             }
         };
         let settings = config.settings_for(&relative(file, &base));
+        let edition = editions.for_file(file);
         if opts.fix {
-            let r = engine::lint_and_fix(&source, &registry, &settings);
+            let r = engine::lint_and_fix(&source, edition, &registry, &settings);
             if r.source != source {
                 if let Err(e) = fs::write(file, &r.source) {
                     err.push_str(&format!("nlint: cannot write {shown}: {e}\n"));
@@ -165,7 +168,7 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
             }
             results.push((shown, r.source, r.diagnostics));
         } else {
-            let diags = engine::lint(&source, &registry, &settings);
+            let diags = engine::lint(&source, edition, &registry, &settings);
             results.push((shown, source, diags));
         }
     }

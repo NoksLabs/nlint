@@ -1,0 +1,453 @@
+//! The low-level parser API used by the grammar: a cursor over [`Input`] that records events.
+//!
+//! Ported from rust-analyzer `crates/parser/src/parser.rs` (MIT OR Apache-2.0, see NOTICE).
+//! Differences: no `drop_bomb` crate (an unfinished [`Marker`] is caught by a debug assertion),
+//! and one edition per input instead of one per token.
+
+use std::cell::Cell;
+use std::num::NonZeroU32;
+
+use super::Edition;
+use super::event::Event;
+use super::input::Input;
+use super::kinds::SyntaxKind::{self, EOF, ERROR, TOMBSTONE};
+use super::kinds::T;
+use super::token_set::TokenSet;
+
+#[inline]
+fn fwd_parent(offset: u32) -> NonZeroU32 {
+    NonZeroU32::new(offset).expect("forward-parent offset must be non-zero")
+}
+
+/// A cursor over the token stream that produces a flat list of [`Event`]s.
+pub(crate) struct Parser<'t> {
+    inp: &'t Input,
+    pos: usize,
+    events: Vec<Event>,
+    errors: Vec<String>,
+    steps: Cell<u32>,
+}
+
+const PARSER_STEP_LIMIT: usize = if cfg!(debug_assertions) {
+    150_000
+} else {
+    15_000_000
+};
+
+impl<'t> Parser<'t> {
+    pub(crate) fn new(inp: &'t Input) -> Parser<'t> {
+        Parser {
+            inp,
+            pos: 0,
+            events: Vec::with_capacity(2 * inp.len()),
+            errors: Vec::new(),
+            steps: Cell::new(0),
+        }
+    }
+
+    pub(crate) fn finish(self) -> (Vec<Event>, Vec<String>) {
+        (self.events, self.errors)
+    }
+
+    /// The kind of the current token, or `EOF`.
+    pub(crate) fn current(&self) -> SyntaxKind {
+        self.nth(0)
+    }
+
+    /// Lookahead: the kind of the `n`th next token.
+    pub(crate) fn nth(&self, n: usize) -> SyntaxKind {
+        assert!(n <= 3);
+
+        let steps = self.steps.get();
+        assert!(
+            (steps as usize) < PARSER_STEP_LIMIT,
+            "the parser seems stuck"
+        );
+        self.steps.set(steps + 1);
+
+        self.inp.kind(self.pos + n)
+    }
+
+    /// Whether the current token is `kind`.
+    pub(crate) fn at(&self, kind: SyntaxKind) -> bool {
+        self.nth_at(0, kind)
+    }
+
+    pub(crate) fn nth_at(&self, n: usize, kind: SyntaxKind) -> bool {
+        match kind {
+            T![-=] => self.at_composite2(n, T![-], T![=]),
+            T![->] => self.at_composite2(n, T![-], T![>]),
+            T![::] => self.at_composite2(n, T![:], T![:]),
+            T![!=] => self.at_composite2(n, T![!], T![=]),
+            T![..] => self.at_composite2(n, T![.], T![.]),
+            T![*=] => self.at_composite2(n, T![*], T![=]),
+            T![/=] => self.at_composite2(n, T![/], T![=]),
+            T![&&] => self.at_composite2(n, T![&], T![&]),
+            T![&=] => self.at_composite2(n, T![&], T![=]),
+            T![%=] => self.at_composite2(n, T![%], T![=]),
+            T![^=] => self.at_composite2(n, T![^], T![=]),
+            T![+=] => self.at_composite2(n, T![+], T![=]),
+            T![<<] => self.at_composite2(n, T![<], T![<]),
+            T![<=] => self.at_composite2(n, T![<], T![=]),
+            T![==] => self.at_composite2(n, T![=], T![=]),
+            T![=>] => self.at_composite2(n, T![=], T![>]),
+            T![>=] => self.at_composite2(n, T![>], T![=]),
+            T![>>] => self.at_composite2(n, T![>], T![>]),
+            T![|=] => self.at_composite2(n, T![|], T![=]),
+            T![||] => self.at_composite2(n, T![|], T![|]),
+
+            T![...] => self.at_composite3(n, T![.], T![.], T![.]),
+            T![..=] => self.at_composite3(n, T![.], T![.], T![=]),
+            T![<<=] => self.at_composite3(n, T![<], T![<], T![=]),
+            T![>>=] => self.at_composite3(n, T![>], T![>], T![=]),
+
+            _ => self.inp.kind(self.pos + n) == kind,
+        }
+    }
+
+    /// Consumes the next token if it is `kind`.
+    pub(crate) fn eat(&mut self, kind: SyntaxKind) -> bool {
+        if !self.at(kind) {
+            return false;
+        }
+        let n_raw_tokens = match kind {
+            T![-=]
+            | T![->]
+            | T![::]
+            | T![!=]
+            | T![..]
+            | T![*=]
+            | T![/=]
+            | T![&&]
+            | T![&=]
+            | T![%=]
+            | T![^=]
+            | T![+=]
+            | T![<<]
+            | T![<=]
+            | T![==]
+            | T![=>]
+            | T![>=]
+            | T![>>]
+            | T![|=]
+            | T![||] => 2,
+
+            T![...] | T![..=] | T![<<=] | T![>>=] => 3,
+            _ => 1,
+        };
+        self.do_bump(kind, n_raw_tokens);
+        true
+    }
+
+    pub(crate) fn eat_contextual_kw(&mut self, kind: SyntaxKind) -> bool {
+        if !self.at_contextual_kw(kind) {
+            return false;
+        }
+        self.bump_remap(kind);
+        true
+    }
+
+    /// Consumes the next token as an identifier, even if it is a strict keyword.
+    pub(crate) fn bump_remap_any_ident(&mut self) {
+        assert!(self.current().is_any_identifier());
+        self.bump_remap(T![ident]);
+    }
+
+    fn at_composite2(&self, n: usize, k1: SyntaxKind, k2: SyntaxKind) -> bool {
+        self.inp.kind(self.pos + n) == k1
+            && self.inp.kind(self.pos + n + 1) == k2
+            && self.inp.is_joint(self.pos + n)
+    }
+
+    fn at_composite3(&self, n: usize, k1: SyntaxKind, k2: SyntaxKind, k3: SyntaxKind) -> bool {
+        self.inp.kind(self.pos + n) == k1
+            && self.inp.kind(self.pos + n + 1) == k2
+            && self.inp.kind(self.pos + n + 2) == k3
+            && self.inp.is_joint(self.pos + n)
+            && self.inp.is_joint(self.pos + n + 1)
+    }
+
+    /// Whether the current token is in `kinds`.
+    pub(crate) fn at_ts(&self, kinds: TokenSet) -> bool {
+        kinds.contains(self.current())
+    }
+
+    /// Whether the current token is the contextual keyword `kw`.
+    pub(crate) fn at_contextual_kw(&self, kw: SyntaxKind) -> bool {
+        self.inp.contextual_kind(self.pos) == kw
+    }
+
+    /// Whether the `n`th token is the contextual keyword `kw`.
+    pub(crate) fn nth_at_contextual_kw(&self, n: usize, kw: SyntaxKind) -> bool {
+        self.inp.contextual_kind(self.pos + n) == kw
+    }
+
+    /// Whether the `n`th token is a contextual keyword in `kinds`.
+    pub(crate) fn nth_at_contextual_ts(&self, n: usize, kinds: TokenSet) -> bool {
+        kinds.contains(self.inp.contextual_kind(self.pos + n))
+    }
+
+    /// Starts a node. Everything consumed until the marker is completed belongs to it.
+    pub(crate) fn start(&mut self) -> Marker {
+        let pos = self.events.len() as u32;
+        self.push_event(Event::tombstone());
+        Marker::new(pos)
+    }
+
+    /// Consumes the next token, which must be `kind`.
+    pub(crate) fn bump(&mut self, kind: SyntaxKind) {
+        assert!(self.eat(kind));
+    }
+
+    /// Consumes one token, whatever it is.
+    pub(crate) fn bump_any(&mut self) {
+        let kind = self.nth(0);
+        if kind == EOF {
+            return;
+        }
+        self.do_bump(kind, 1);
+    }
+
+    /// Consumes a float literal that is really `<int>.<int>` or `<int>.` after a field access.
+    pub(crate) fn split_float(&mut self, mut marker: Marker) -> (bool, Marker) {
+        assert!(self.at(SyntaxKind::FLOAT_NUMBER));
+        let ends_in_dot = !self.inp.is_joint(self.pos);
+        if !ends_in_dot {
+            let new_marker = self.start();
+            let idx = marker.pos as usize;
+            match &mut self.events[idx] {
+                Event::Start {
+                    forward_parent,
+                    kind,
+                } => {
+                    *kind = SyntaxKind::FIELD_EXPR;
+                    *forward_parent = Some(fwd_parent(new_marker.pos - marker.pos));
+                }
+                _ => unreachable!(),
+            }
+            marker.defuse();
+            marker = new_marker;
+        };
+        self.pos += 1;
+        self.push_event(Event::FloatSplitHack { ends_in_dot });
+        (ends_in_dot, marker)
+    }
+
+    /// Consumes one token and gives it kind `kind` (contextual keywords).
+    pub(crate) fn bump_remap(&mut self, kind: SyntaxKind) {
+        if self.nth(0) == EOF {
+            return;
+        }
+        self.do_bump(kind, 1);
+    }
+
+    pub(crate) fn start_builtin_kw(&mut self, kw: SyntaxKind) -> Option<Marker> {
+        if self.at(kw) {
+            let m = self.start();
+            self.bump(kw);
+            Some(m)
+        } else if self.at_contextual_kw(T![builtin])
+            && self.nth_at(1, T![#])
+            && self.nth_at_contextual_kw(2, kw)
+        {
+            let m = self.start();
+            self.bump_remap(T![builtin]);
+            self.bump(T![#]);
+            self.bump_remap(kw);
+            Some(m)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn eat_builtin_kw(&mut self, kw: SyntaxKind) -> bool {
+        self.start_builtin_kw(kw).map(|m| m.abandon(self)).is_some()
+    }
+
+    pub(crate) fn at_builtin_ts(&mut self, keywords: TokenSet) -> bool {
+        self.at_ts(keywords)
+            || (self.at_contextual_kw(T![builtin])
+                && self.nth_at(1, T![#])
+                && self.nth_at_contextual_ts(2, keywords))
+    }
+
+    /// Records an error at the current position.
+    pub(crate) fn error<T: Into<String>>(&mut self, message: T) {
+        let err = self.errors.len() as u32;
+        self.errors.push(message.into());
+        self.push_event(Event::Error { err });
+    }
+
+    /// Consumes `kind` or records an error.
+    pub(crate) fn expect(&mut self, kind: SyntaxKind) -> bool {
+        if self.eat(kind) {
+            return true;
+        }
+        self.error(format!("expected {kind:?}"));
+        false
+    }
+
+    /// Wraps the next token in an `ERROR` node.
+    pub(crate) fn err_and_bump(&mut self, message: &str) {
+        let m = self.start();
+        self.error(message);
+        self.bump_any();
+        m.complete(self, ERROR);
+    }
+
+    /// Records an error and consumes the next token unless it is in `recovery` (or a brace).
+    /// Returns true if recovery kicked in.
+    pub(crate) fn err_recover(&mut self, message: &str, recovery: TokenSet) -> bool {
+        if matches!(self.current(), T!['{'] | T!['}']) {
+            self.error(message);
+            return true;
+        }
+
+        if self.at_ts(recovery) {
+            self.error(message);
+            return true;
+        }
+
+        let m = self.start();
+        self.error(message);
+        self.bump_any();
+        m.complete(self, ERROR);
+        false
+    }
+
+    fn do_bump(&mut self, kind: SyntaxKind, n_raw_tokens: u8) {
+        self.pos += n_raw_tokens as usize;
+        self.steps.set(0);
+        self.push_event(Event::Token { kind, n_raw_tokens });
+    }
+
+    fn push_event(&mut self, event: Event) {
+        self.events.push(event);
+    }
+
+    pub(crate) fn current_edition(&self) -> Edition {
+        self.inp.edition()
+    }
+}
+
+/// An open node. It must be completed or abandoned.
+pub(crate) struct Marker {
+    pos: u32,
+    #[cfg(debug_assertions)]
+    done: bool,
+}
+
+impl Marker {
+    fn new(pos: u32) -> Marker {
+        Marker {
+            pos,
+            #[cfg(debug_assertions)]
+            done: false,
+        }
+    }
+
+    #[inline]
+    fn defuse(&mut self) {
+        #[cfg(debug_assertions)]
+        {
+            self.done = true;
+        }
+    }
+
+    /// Finishes the node with kind `kind`.
+    pub(crate) fn complete(mut self, p: &mut Parser<'_>, kind: SyntaxKind) -> CompletedMarker {
+        self.defuse();
+        let idx = self.pos as usize;
+        match &mut p.events[idx] {
+            Event::Start { kind: slot, .. } => {
+                *slot = kind;
+            }
+            _ => unreachable!(),
+        }
+        p.push_event(Event::Finish);
+        let end_pos = p.events.len() as u32;
+        CompletedMarker::new(self.pos, end_pos, kind)
+    }
+
+    /// Drops the node; its children are attached to its parent.
+    pub(crate) fn abandon(mut self, p: &mut Parser<'_>) {
+        self.defuse();
+        let idx = self.pos as usize;
+        if idx == p.events.len() - 1 {
+            assert!(matches!(
+                p.events.pop(),
+                Some(Event::Start {
+                    kind: TOMBSTONE,
+                    forward_parent: None
+                })
+            ));
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Drop for Marker {
+    fn drop(&mut self) {
+        if !self.done && !std::thread::panicking() {
+            panic!("Marker must be either completed or abandoned");
+        }
+    }
+}
+
+pub(crate) struct CompletedMarker {
+    start_pos: u32,
+    end_pos: u32,
+    kind: SyntaxKind,
+}
+
+impl CompletedMarker {
+    fn new(start_pos: u32, end_pos: u32, kind: SyntaxKind) -> Self {
+        CompletedMarker {
+            start_pos,
+            end_pos,
+            kind,
+        }
+    }
+
+    /// Starts a new node that will become the parent of this one (left recursion).
+    pub(crate) fn precede(self, p: &mut Parser<'_>) -> Marker {
+        let new_pos = p.start();
+        let idx = self.start_pos as usize;
+        match &mut p.events[idx] {
+            Event::Start { forward_parent, .. } => {
+                *forward_parent = Some(fwd_parent(new_pos.pos - self.start_pos));
+            }
+            _ => unreachable!(),
+        }
+        new_pos
+    }
+
+    /// Extends this completed marker to the left, up to `m`.
+    pub(crate) fn extend_to(self, p: &mut Parser<'_>, mut m: Marker) -> CompletedMarker {
+        m.defuse();
+        let idx = m.pos as usize;
+        match &mut p.events[idx] {
+            Event::Start { forward_parent, .. } => {
+                *forward_parent = Some(fwd_parent(self.start_pos - m.pos));
+            }
+            _ => unreachable!(),
+        }
+        self
+    }
+
+    pub(crate) fn kind(&self) -> SyntaxKind {
+        self.kind
+    }
+
+    pub(crate) fn last_token(&self, p: &Parser<'_>) -> Option<SyntaxKind> {
+        let end_pos = self.end_pos as usize;
+        debug_assert_eq!(p.events[end_pos - 1], Event::Finish);
+        p.events[..end_pos]
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                Event::Token { kind, .. } => Some(*kind),
+                _ => None,
+            })
+    }
+}
