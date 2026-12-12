@@ -1,0 +1,8 @@
+> api-asset nlint-x86_64-unknown-linux-musl
+https://api.github.com/repos/NoksLabs/nlint/releases/assets/202
+> api-asset nlint-aarch64-apple-darwin
+error: the release has no asset named nlint-aarch64-apple-darwin
+> api-asset SHA256SUMS
+error: the release has no assets
+> api-asset SHA256SUMS
+error: bad JSON: 2:1: expected a value, found end of input

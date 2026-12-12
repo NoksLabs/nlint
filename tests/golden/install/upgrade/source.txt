@@ -1,0 +1,19 @@
+# Source order: NLINT_DOWNLOAD_BASE, then gh, then GH_TOKEN, then the public URLs.
+source
+source token
+source gh token
+source base=https://mirror.example.com/nlint/ gh token
+source base=http://127.0.0.1:8123
+source base=http://localhost/
+source base=http://[::1]:9000/rel
+source base=http://localhost.example.com
+source base=http://mirror.example.com
+source base=ftp://127.0.0.1
+url public latest nlint-x86_64-unknown-linux-musl
+url public v0.2.0 nlint-x86_64-pc-windows-msvc.exe
+url base=https://mirror.example.com/nlint/ v0.2.0 SHA256SUMS
+url base=http://example.com latest SHA256SUMS
+release-api latest
+release-api v0.2.0
+gh latest nlint-aarch64-apple-darwin
+gh v0.2.0 SHA256SUMS

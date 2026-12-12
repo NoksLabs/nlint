@@ -63,6 +63,13 @@ jobs:
         run: |
           cargo run --locked --quiet -- dev parse --golden target/ra-test-data/parser
           cargo run --locked --quiet -- dev parse --golden target/ra-test-data/lexer
+      - name: Golden tests (upgrade)
+        run: cargo run --locked --quiet -- dev upgrade --golden tests/golden/install/upgrade
+      - name: Golden tests (install.sh and upgrade end to end)
+        if: runner.os != 'Windows'
+        run: |
+          cargo build --locked
+          sh tests/golden/install/install-sh.sh target/debug/nlint
       - name: Golden tests (flow)
         run: |
           cargo run --locked --quiet -- dev flow --golden tests/golden/flow

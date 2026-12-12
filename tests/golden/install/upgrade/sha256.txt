@@ -1,0 +1,13 @@
+# FIPS 180-4 / NIST CAVS vectors, then padding boundaries (55, 56, 63, 64 and 65 bytes).
+sha256 
+sha256 abc
+sha256 abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq
+sha256 abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu
+sha256-repeat 1000000 a
+sha256-repeat 55 x
+sha256-repeat 56 x
+sha256-repeat 63 x
+sha256-repeat 64 x
+sha256-repeat 65 x
+sha256 line one\nline two\n
+sha256 back\\slash

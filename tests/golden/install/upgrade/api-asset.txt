@@ -1,0 +1,30 @@
+# Finding the API download URL of an asset in a GitHub release JSON (abridged).
+api-asset nlint-x86_64-unknown-linux-musl
+{
+  "url": "https://api.github.com/repos/NoksLabs/nlint/releases/101",
+  "tag_name": "v0.2.0",
+  "assets": [
+    {
+      "url": "https://api.github.com/repos/NoksLabs/nlint/releases/assets/201",
+      "id": 201,
+      "name": "SHA256SUMS",
+      "uploader": { "url": "https://api.github.com/users/example", "login": "example" }
+    },
+    {
+      "url": "https://api.github.com/repos/NoksLabs/nlint/releases/assets/202",
+      "id": 202,
+      "name": "nlint-x86_64-unknown-linux-musl",
+      "uploader": { "url": "https://api.github.com/users/example", "login": "example" }
+    }
+  ]
+}
+end
+api-asset nlint-aarch64-apple-darwin
+{"assets": [{"url": "https://api.github.com/repos/NoksLabs/nlint/releases/assets/201", "name": "SHA256SUMS"}]}
+end
+api-asset SHA256SUMS
+{"message": "Not Found", "documentation_url": "https://docs.github.com/rest"}
+end
+api-asset SHA256SUMS
+{"assets": [
+end

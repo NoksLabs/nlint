@@ -2,6 +2,7 @@
 
 mod check;
 mod dev;
+mod upgrade;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -15,7 +16,7 @@ Commands:
   fix        Lint files and apply safe fixes (same as check --fix)
   init       Create nlint.json and nlint.d.ts
   upgrade    Replace this binary with the latest release
-  dev        Developer tools (dev json|glob|config|directives|check|types|parse|flow ...)
+  dev        Developer tools (dev json|glob|config|directives|check|types|parse|upgrade|flow ...)
 
 Options:
   -h, --help     Print help
@@ -43,6 +44,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> u8 {
         "check" => check::main(&args[1..], false),
         "fix" => check::main(&args[1..], true),
         "dev" => run_dev(&args[1..]),
+        "upgrade" => upgrade::main(&args[1..]),
         cmd if SUBCOMMANDS.contains(&cmd) => {
             eprintln!("nlint: `{cmd}` is not implemented yet");
             2
@@ -64,6 +66,7 @@ fn run_dev(args: &[String]) -> u8 {
         Some("directives") => dev::directives(rest),
         Some("check") => dev::check(rest),
         Some("types") => crate::types::dev::run(rest),
+        Some("upgrade") => upgrade::dev(rest),
         Some("parse") => crate::syntax::dev::run(rest),
         Some("flow") => crate::flow::dev::run(rest),
         Some(other) => {
@@ -71,7 +74,9 @@ fn run_dev(args: &[String]) -> u8 {
             2
         }
         None => {
-            eprintln!("usage: nlint dev <json|glob|config|directives|check|types|parse|flow> ...");
+            eprintln!(
+                "usage: nlint dev <json|glob|config|directives|check|types|parse|upgrade|flow> ..."
+            );
             2
         }
     }
