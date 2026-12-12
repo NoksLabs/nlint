@@ -65,7 +65,7 @@ python3 -I -u -m http.server 0 --bind 127.0.0.1 --directory "$srv" >"$work/serve
 server_pid=$!
 port=
 i=0
-while [ -z "$port" ] && [ $i -lt 100 ]; do
+while [ -z "$port" ] && [ $i -lt 600 ] && kill -0 "$server_pid" 2>/dev/null; do
     port=$(sed -n 's/.*port \([0-9][0-9]*\).*/\1/p' "$work/server.log" | head -n 1)
     [ -n "$port" ] || sleep 0.1
     i=$((i + 1))
