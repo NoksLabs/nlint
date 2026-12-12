@@ -10,11 +10,18 @@
 //! - Readiness: the first `serverStatus` with `quiescent: true`, waited for up to a timeout.
 //!   No request is sent before that, so no early `null` is ever taken as an answer.
 //!   `health: "error"` means degraded.
-//! - Queries: `TypeOf` is a hover over a range; `Definition` and `Implementations` are the
-//!   standard requests; `Implements` asks `rust-analyzer/evaluatePredicate` for
-//!   `<TypeOf>: <trait path>` at the start of the span. Requests are pipelined, retried up
-//!   to three times on content-modified or cancelled errors, and cached per run by
-//!   `(file, content hash, query)`.
+//! - Queries: `TypeOf` is a hover over a range, accepted only when the hover's range is the
+//!   requested range (otherwise it describes an enclosing expression); `Definition` and
+//!   `Implementations` are the standard requests; `Implements` asks
+//!   `rust-analyzer/evaluatePredicate` for `<TypeOf>: <trait path>` at the start of the span,
+//!   and asks once more without the default allocator argument (`, Global`) when the first
+//!   answer is `invalid`. Requests are pipelined, retried up to three times on
+//!   content-modified or cancelled errors, and cached per run by `(file, content hash, query)`.
+//! - Files are opened with `didOpen` for their queries and closed with `didClose` when the
+//!   engine is done with them, so the server does not keep every buffer of the run.
+//! - A server that exits during the run (its output closes or a write fails) reports itself
+//!   [`Readiness::Unavailable`] from then on. Requests that get no answer within the request
+//!   timeout are answered as unknown and counted ([`TypeBackend::timed_out`]).
 //!
 //! Protocol details follow rust-analyzer's `crates/rust-analyzer/src/lsp/ext.rs`,
 //! `handlers/request.rs` (`handle_hover`, `handle_evaluate_predicate`),
@@ -34,6 +41,9 @@ use crate::lsp::{Connection, Incoming, RecvError, RpcError, code};
 
 /// How many times a request is re-sent after a content-modified or cancelled error.
 const MAX_RETRIES: u32 = 3;
+
+/// How long nlint waits for readiness before it prints a line saying it is waiting.
+const READY_NOTICE_AFTER: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -61,6 +71,8 @@ impl Default for Options {
 /// A running rust-analyzer, or the reason why there is none.
 pub struct RustAnalyzer {
     state: State,
+    /// Timed-out requests of a server that has since stopped.
+    timed_out_before: usize,
 }
 
 enum State {
@@ -78,6 +90,10 @@ struct Server {
     request_timeout: Duration,
     /// `Some` once the server was quiescent.
     ready: Option<Readiness>,
+    /// Why the server stopped working during the run, once it has.
+    lost: Option<String>,
+    /// Requests given up on after the request timeout.
+    timed_out: usize,
     ready_after: Option<Duration>,
     health: String,
     status_message: String,
@@ -102,6 +118,8 @@ struct Pending {
     method: &'static str,
     params: Value,
     attempts: u32,
+    /// The predicate was re-sent without `, Global`.
+    stripped: bool,
 }
 
 impl RustAnalyzer {
@@ -112,7 +130,10 @@ impl RustAnalyzer {
             Ok(server) => State::Running(Box::new(server)),
             Err(reason) => State::Unavailable(reason),
         };
-        RustAnalyzer { state }
+        RustAnalyzer {
+            state,
+            timed_out_before: 0,
+        }
     }
 
     /// The binary in use and its `--version` output.
@@ -157,9 +178,16 @@ impl TypeBackend for RustAnalyzer {
             State::Running(server) => server,
             State::Unavailable(reason) => return Readiness::Unavailable(reason.clone()),
         };
+        if let Some(why) = server.lost.clone() {
+            let reason = format!("rust-analyzer stopped: {why}");
+            self.timed_out_before += server.timed_out;
+            self.state = State::Unavailable(reason.clone());
+            return Readiness::Unavailable(reason);
+        }
         match server.wait_ready() {
             Ok(r) => r,
             Err(reason) => {
+                self.timed_out_before += server.timed_out;
                 self.state = State::Unavailable(reason.clone());
                 Readiness::Unavailable(reason)
             }
@@ -178,6 +206,20 @@ impl TypeBackend for RustAnalyzer {
         };
         server.prefetch(file, std::slice::from_ref(query), false);
         server.cached(file, query).unwrap_or(Answer::Unknown)
+    }
+
+    fn done(&mut self, file: &Path) {
+        if let State::Running(server) = &mut self.state {
+            server.close_file(file);
+        }
+    }
+
+    fn timed_out(&self) -> usize {
+        self.timed_out_before
+            + match &self.state {
+                State::Running(s) => s.timed_out,
+                State::Unavailable(_) => 0,
+            }
     }
 }
 
@@ -375,6 +417,8 @@ impl Server {
             ready_deadline: Instant::now() + options.ready_timeout,
             request_timeout: options.request_timeout,
             ready: None,
+            lost: None,
+            timed_out: 0,
             ready_after: None,
             health: "ok".to_string(),
             status_message: String::new(),
@@ -420,14 +464,29 @@ impl Server {
         if self.conn.is_closed() {
             return Err("rust-analyzer exited".to_string());
         }
+        // Say on stderr why nothing happens when loading takes a while.
+        let mut notice = (self.ready.is_none()).then(|| Instant::now() + READY_NOTICE_AFTER);
         while self.ready.is_none() {
             // After the deadline, still drain what already arrived without blocking.
-            let deadline = self.ready_deadline.max(Instant::now());
+            let until = notice.map_or(self.ready_deadline, |n| n.min(self.ready_deadline));
+            let deadline = until.max(Instant::now());
             match self.conn.recv(deadline) {
                 Ok(Incoming::Notification { method, params }) => {
                     self.on_notification(&method, &params);
                 }
                 Ok(Incoming::Response { .. }) => {}
+                Err(RecvError::Timeout)
+                    if notice.is_some() && Instant::now() < self.ready_deadline =>
+                {
+                    notice = None;
+                    let left = self
+                        .ready_deadline
+                        .saturating_duration_since(Instant::now());
+                    eprintln!(
+                        "nlint: waiting for rust-analyzer to load the workspace (up to {}s more)",
+                        left.as_secs()
+                    );
+                }
                 Err(RecvError::Timeout) => return Ok(Readiness::Loading),
                 Err(RecvError::Closed(why)) => return Err(format!("rust-analyzer exited: {why}")),
             }
@@ -479,7 +538,11 @@ impl Server {
                 self.conn.notify("textDocument/didOpen", params)
             }
         };
-        sent.ok()?;
+        if let Err(e) = sent {
+            self.lost
+                .get_or_insert_with(|| format!("the connection closed ({e})"));
+            return None;
+        }
         let version = match previous {
             Some((v, h)) if h == hash => v,
             Some((v, _)) => v + 1,
@@ -496,6 +559,26 @@ impl Server {
             },
         );
         Some(path)
+    }
+
+    /// Sends `didClose` for `file` if it is open. Its cached answers stay; a later query
+    /// opens it again.
+    fn close_file(&mut self, file: &Path) {
+        let path = normalize(file);
+        let Some(state) = self.files.get_mut(&path) else {
+            return;
+        };
+        if state.version.take().is_none() || self.lost.is_some() {
+            return;
+        }
+        let params = Value::object([(
+            "textDocument",
+            Value::object([("uri", Value::from(path_to_uri(&path)))]),
+        )]);
+        if let Err(e) = self.conn.notify("textDocument/didClose", params) {
+            self.lost
+                .get_or_insert_with(|| format!("the connection closed ({e})"));
+        }
     }
 
     fn cached(&self, file: &Path, query: &Query) -> Option<Answer> {
@@ -597,6 +680,7 @@ impl Server {
             method,
             params,
             attempts: 0,
+            stripped: false,
         }
     }
 
@@ -607,6 +691,7 @@ impl Server {
             self.send(p, &mut pending);
         }
         let mut deadline = Instant::now() + self.request_timeout;
+        let mut timed_out = false;
         while !pending.is_empty() {
             match self.conn.recv(deadline) {
                 Ok(Incoming::Notification { method, params }) => {
@@ -620,8 +705,18 @@ impl Server {
                     deadline = Instant::now() + self.request_timeout;
                     self.complete(p, result, &mut pending);
                 }
-                Err(RecvError::Timeout) | Err(RecvError::Closed(_)) => break,
+                Err(RecvError::Timeout) => {
+                    timed_out = true;
+                    break;
+                }
+                Err(RecvError::Closed(why)) => {
+                    self.lost.get_or_insert(why);
+                    break;
+                }
             }
+        }
+        if timed_out {
+            self.timed_out += pending.len();
         }
         for (id, p) in pending {
             let _ = self.conn.cancel(id);
@@ -634,7 +729,9 @@ impl Server {
             Ok(id) => {
                 pending.insert(id, p);
             }
-            Err(_) => {
+            Err(e) => {
+                self.lost
+                    .get_or_insert_with(|| format!("the connection closed ({e})"));
                 self.cache.insert(p.key, Answer::Unknown);
             }
         }
@@ -664,8 +761,38 @@ impl Server {
                 }
                 Answer::Unknown
             }
+            Ok(v)
+                if p.method == "rust-analyzer/evaluatePredicate"
+                    && !p.stripped
+                    && v.get("status").and_then(Value::as_str) == Some("invalid") =>
+            {
+                // `Vec<u8, Global>: Clone` is invalid because `Global` is not in scope; the
+                // type without the default allocator argument means the same.
+                let text = p.params.get("text").and_then(Value::as_str);
+                match text.and_then(strip_global) {
+                    Some(t) => {
+                        if let Value::Object(members) = &mut p.params {
+                            members.retain(|(k, _)| k != "text");
+                            members.push(("text".to_string(), t.into()));
+                        }
+                        p.stripped = true;
+                        self.send(p, pending);
+                        return;
+                    }
+                    None => Answer::Invalid,
+                }
+            }
             Ok(v) => match &p.key.2 {
-                Query::TypeOf(_) => hover_type(&v).map_or(Answer::Unknown, Answer::Type),
+                Query::TypeOf(span) => {
+                    // A hover over a range that is not an expression describes the enclosing
+                    // one; only an answer about exactly the requested range is this node's type.
+                    let path = p.key.0.clone();
+                    let same = v.get("range").and_then(|r| self.span_of(&path, r)) == Some(*span);
+                    match hover_type(&v) {
+                        Some(t) if same => Answer::Type(t),
+                        _ => Answer::Unknown,
+                    }
+                }
                 Query::Definition(_) | Query::Implementations(_) => {
                     Answer::Locations(self.locations(&v))
                 }
@@ -743,6 +870,13 @@ impl Server {
         }
         self.conn.close(Duration::from_secs(2));
     }
+}
+
+/// The predicate without the default allocator argument (`Vec<u8, Global>` -> `Vec<u8>`), or
+/// `None` when it has none.
+fn strip_global(text: &str) -> Option<String> {
+    text.contains(", Global>")
+        .then(|| text.replace(", Global>", ">"))
 }
 
 fn hash_text(text: &str) -> u64 {

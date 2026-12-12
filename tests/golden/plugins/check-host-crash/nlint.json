@@ -1,0 +1,4 @@
+{
+  "plugins": ["./crash.ts"],
+  "rules": { "crash/exit": "warn", "plugin-error": "off", "nlint/dbg-macro": "error" }
+}

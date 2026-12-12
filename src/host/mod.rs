@@ -30,8 +30,8 @@ pub mod dev;
 
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -164,14 +164,15 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     h
 }
 
-fn cache_dir() -> PathBuf {
+/// The per-user cache directory, or `None` when the environment names none.
+fn cache_dir() -> Option<PathBuf> {
     let env = |k: &str| {
         std::env::var_os(k)
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
     };
     let base = if let Some(d) = env("NLINT_CACHE_DIR") {
-        return d;
+        return Some(d);
     } else if cfg!(windows) {
         env("LOCALAPPDATA")
     } else if cfg!(target_os = "macos") {
@@ -179,17 +180,73 @@ fn cache_dir() -> PathBuf {
     } else {
         env("XDG_CACHE_HOME").or_else(|| env("HOME").map(|h| h.join(".cache")))
     };
-    base.unwrap_or_else(std::env::temp_dir).join("nlint")
+    base.map(|b| b.join("nlint"))
 }
 
-/// Writes [`HOST_JS`] to the cache (once per content hash) and returns its path.
-pub fn install_script() -> Result<PathBuf, String> {
-    let dir = cache_dir();
+/// Where the host script lives.
+pub struct Script {
+    pub path: PathBuf,
+    /// A private directory created for this run, removed when the host is dropped.
+    private_dir: Option<PathBuf>,
+}
+
+/// Writes [`HOST_JS`] to the per-user cache (once per content hash) and returns its path.
+/// Without a per-user cache directory, the script goes into a new directory that only this
+/// run created (never a shared temp path that another user could create first).
+pub fn install_script() -> Result<Script, String> {
+    match cache_dir() {
+        Some(dir) => cached_script(&dir).map(|path| Script {
+            path,
+            private_dir: None,
+        }),
+        None => private_script(),
+    }
+}
+
+/// Creates a fresh directory in the temp directory, failing if the name exists, readable only
+/// by the current user, and writes the script into it.
+fn private_script() -> Result<Script, String> {
+    let tmp = std::env::temp_dir();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    for attempt in 0..16u32 {
+        let dir = tmp.join(format!(
+            "nlint-host-{}-{nanos:08x}-{attempt}",
+            std::process::id()
+        ));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        match builder.create(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("cannot create {}: {e}", dir.display())),
+        }
+        let path = dir.join("host.mjs");
+        let written =
+            std::fs::File::create_new(&path).and_then(|mut f| f.write_all(HOST_JS.as_bytes()));
+        if let Err(e) = written {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(format!("cannot write {}: {e}", path.display()));
+        }
+        return Ok(Script {
+            path,
+            private_dir: Some(dir),
+        });
+    }
+    Err(format!(
+        "cannot create a private directory in {}",
+        tmp.display()
+    ))
+}
+
+fn cached_script(dir: &Path) -> Result<PathBuf, String> {
     let path = dir.join(format!("host-{:016x}.mjs", fnv1a(HOST_JS.as_bytes())));
     if std::fs::read(&path).is_ok_and(|b| b == HOST_JS.as_bytes()) {
         return Ok(path);
     }
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     // Write to a unique name, then rename, so concurrent runs never see a partial file.
     let tmp = dir.join(format!("host-{}.tmp", std::process::id()));
     std::fs::write(&tmp, HOST_JS).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
@@ -253,7 +310,9 @@ enum Event {
 /// A running plugin host.
 pub struct Host {
     child: Child,
-    stdin: Option<ChildStdin>,
+    /// Message bodies for the writer thread, which owns the child's stdin. Writing on a
+    /// separate thread keeps a host that stops reading from blocking nlint past the deadline.
+    stdin: Option<Sender<Vec<u8>>>,
     rx: Receiver<Event>,
     next_id: i64,
     timeout: Duration,
@@ -262,6 +321,8 @@ pub struct Host {
     dead: Option<String>,
     /// Include the exit status in the crash message (not after a timeout, where we stop it).
     status_shown: bool,
+    /// The private script directory of this run, if one was needed.
+    private_dir: Option<PathBuf>,
 }
 
 /// Handles a request from the host: `(method, params) -> result`.
@@ -273,20 +334,45 @@ impl Host {
         let node = find_node(opts.node.as_deref())?;
         check_node(&node)?;
         let script = install_script()?;
-        let mut child = Command::new(&node)
+        let remove_private = |script: &Script| {
+            if let Some(d) = &script.private_dir {
+                let _ = std::fs::remove_dir_all(d);
+            }
+        };
+        let spawned = Command::new(&node)
             .arg("--disable-warning=ExperimentalWarning")
-            .arg(&script)
+            .arg(&script.path)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("cannot run {}: {e}", node.display()))?;
-        let stdin = child.stdin.take();
-        let (Some(stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+            .spawn();
+        let mut child = match spawned {
+            Ok(c) => c,
+            Err(e) => {
+                remove_private(&script);
+                return Err(format!("cannot run {}: {e}", node.display()));
+            }
+        };
+        let (Some(mut stdin), Some(stdout), Some(mut stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
             let _ = child.kill();
             let _ = child.wait();
+            remove_private(&script);
             return Err("cannot connect to the plugin host".to_string());
         };
+        let (to_host, outgoing) = mpsc::channel::<Vec<u8>>();
+        let writer = thread::Builder::new()
+            .name("nlint-host-writer".to_string())
+            .spawn(move || {
+                // Ends when the sender is dropped or the host stops reading; dropping
+                // `stdin` then closes the pipe.
+                while let Ok(body) = outgoing.recv() {
+                    if lsp::write_message(&mut stdin, &body).is_err() {
+                        return;
+                    }
+                }
+            });
         let (tx, rx) = mpsc::channel();
         let spawned = thread::Builder::new()
             .name("nlint-host-reader".to_string())
@@ -312,7 +398,7 @@ impl Host {
         let forward_stderr = opts
             .forward_stderr
             .unwrap_or_else(|| std::env::var_os("NLINT_PLUGIN_STDERR").is_none_or(|v| v != "0"));
-        let spawned = spawned.and_then(|_| {
+        let spawned = spawned.and(writer).and_then(|_| {
             thread::Builder::new()
                 .name("nlint-host-stderr".to_string())
                 .spawn(move || {
@@ -333,17 +419,19 @@ impl Host {
         if let Err(e) = spawned {
             let _ = child.kill();
             let _ = child.wait();
+            remove_private(&script);
             return Err(format!("cannot start a thread: {e}"));
         }
         Ok(Host {
             child,
-            stdin,
+            stdin: Some(to_host),
             rx,
             next_id: 1,
             timeout: opts.timeout.unwrap_or(DEFAULT_TIMEOUT),
             stderr: tail,
             dead: None,
             status_shown: true,
+            private_dir: script.private_dir,
         })
     }
 
@@ -357,16 +445,21 @@ impl Host {
         self.dead.as_deref()
     }
 
-    fn send(&mut self, message: Value) -> io::Result<()> {
-        let Some(stdin) = self.stdin.as_mut() else {
-            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "host is closed"));
+    /// Queues `message` for the writer thread. `Err` once the writer has stopped.
+    fn send(&mut self, message: Value) -> Result<(), ()> {
+        let Some(stdin) = self.stdin.as_ref() else {
+            return Err(());
         };
-        lsp::write_message(stdin, message.to_json().as_bytes())
+        stdin.send(message.to_json().into_bytes()).map_err(|_| ())
     }
 
     /// Sends a request and serves the host's requests with `on_request` until the response
     /// arrives. `Err` means the host failed (crashed, hung, or answered with an error); after
     /// a crash or hang, [`Host::dead`] is set and every later call fails at once.
+    ///
+    /// The timeout starts before the request is sent (so a host that stops reading its input
+    /// is caught too) and is paused while `on_request` runs, since that time is spent in
+    /// nlint (for example waiting for rust-analyzer), not in the host.
     pub fn call(
         &mut self,
         method: &str,
@@ -378,6 +471,7 @@ impl Host {
         }
         let id = self.next_id;
         self.next_id += 1;
+        let mut deadline = Instant::now() + self.timeout;
         let sent = self.send(Value::object([
             ("jsonrpc", Value::from("2.0")),
             ("id", Value::Int(id)),
@@ -387,7 +481,6 @@ impl Host {
         if sent.is_err() {
             return Err(self.die("the plugin host exited".to_string()));
         }
-        let deadline = Instant::now() + self.timeout;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             let msg = match self.rx.recv_timeout(remaining) {
@@ -407,7 +500,10 @@ impl Host {
             match (msg.get("method").and_then(Value::as_str), msg.get("id")) {
                 (Some(m), Some(req)) => {
                     let params = msg.get("params").cloned().unwrap_or(Value::Null);
-                    let reply = match on_request(m, &params) {
+                    let serving = Instant::now();
+                    let answered = on_request(m, &params);
+                    deadline += serving.elapsed();
+                    let reply = match answered {
                         Ok(result) => ("result", result),
                         Err(e) => (
                             "error",
@@ -514,6 +610,9 @@ impl Host {
 impl Drop for Host {
     fn drop(&mut self) {
         self.stop(Duration::from_millis(500));
+        if let Some(d) = &self.private_dir {
+            let _ = std::fs::remove_dir_all(d);
+        }
     }
 }
 

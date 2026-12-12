@@ -5,9 +5,11 @@
 //!
 //! ```text
 //! lint [--fix] [--types none|fake|unavailable] [--no-prefetch] [--timeout-ms N]   (the timeout applies after startup)
+//!      [--fake-exit-after N] [--fake-timeouts-after N] [--max-bytes N]
 //!     Loads nlint.json and its plugins, prints the plugin rules, lints every `*.rs` file
-//!     (sorted) and prints the report, the type queries the host made, and whether the host
-//!     process is gone afterwards. With `--fix`, also prints rewritten files.
+//!     (sorted) and prints the report, host failures, notes, the type queries the host made,
+//!     and whether the host process is gone afterwards. With `--fix`, also prints rewritten
+//!     files. `--max-bytes` changes the plugin file size limit.
 //! check|fix [ARGS...]
 //!     Runs `nlint check` / `nlint fix` (the real command, plugin stderr not forwarded unless
 //!     the case sets it) and prints its output, stderr lines, exit code and rewritten files.
@@ -31,9 +33,12 @@
 //! parser is used.
 //! `--types fake` answers `typeOf` with ``Fake<`text`>`` (read from the file on disk) and
 //! `implements` with `holds` for traits ending in `Clone`, `Invalid` for traits ending in
-//! `Invalid` and `notProven` otherwise, logging every prefetch and query. `--types
-//! unavailable` is a backend that reports itself unavailable; the default `none` means types
-//! are off. `--no-prefetch` turns off the recording pass.
+//! `Invalid` and `notProven` otherwise, logging every prefetch and query. With
+//! `--fake-exit-after N` it behaves like a server that exits after answering N queries (later
+//! queries are unknown and it reports itself unavailable); with `--fake-timeouts-after N`,
+//! queries after the first N time out. `--types unavailable` is a backend that reports itself
+//! unavailable; the default `none` means types are off. `--no-prefetch` turns off the
+//! recording pass.
 
 use std::cell::RefCell;
 use std::fs;
@@ -255,14 +260,34 @@ fn show(q: &Query) -> String {
 
 /// Answers from the file's text on disk (as rust-analyzer would read it) and logs every
 /// prefetch and query.
+#[derive(Default)]
 struct FakeTypes {
     dir: PathBuf,
     log: Log,
+    exit_after: Option<usize>,
+    timeouts_after: Option<usize>,
+    answered: usize,
+    timed_out: usize,
+}
+
+impl FakeTypes {
+    fn exited(&self) -> bool {
+        self.exit_after.is_some_and(|n| self.answered >= n)
+    }
 }
 
 impl TypeBackend for FakeTypes {
     fn readiness(&mut self) -> Readiness {
-        Readiness::Ready
+        match self.exit_after {
+            Some(n) if self.exited() => {
+                Readiness::Unavailable(format!("the dev backend exited after {n} queries"))
+            }
+            _ => Readiness::Ready,
+        }
+    }
+
+    fn timed_out(&self) -> usize {
+        self.timed_out
     }
 
     fn prefetch(&mut self, file: &Path, queries: &[Query]) {
@@ -275,6 +300,23 @@ impl TypeBackend for FakeTypes {
     }
 
     fn query(&mut self, file: &Path, query: &Query) -> Answer {
+        let lost = if self.exited() {
+            Some("exited")
+        } else if self.timeouts_after.is_some_and(|n| self.answered >= n) {
+            self.timed_out += 1;
+            Some("timed out")
+        } else {
+            self.answered += 1;
+            None
+        };
+        if let Some(why) = lost {
+            self.log.borrow_mut().push(format!(
+                "{}: {} -> Unknown ({why})",
+                rel_of(&self.dir, file),
+                show(query)
+            ));
+            return Answer::Unknown;
+        }
         let source = fs::read_to_string(file).unwrap_or_default();
         let text = |s: Span| {
             source
@@ -322,6 +364,8 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut backend = "none";
     let mut prefetch = true;
     let mut timeout = None;
+    let mut fake = FakeTypes::default();
+    let mut max_bytes = None;
     // Plugin output stays out of the test log; crash messages still quote it.
     let opts = Options {
         forward_stderr: Some(false),
@@ -340,6 +384,17 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
                     .ok_or("--timeout-ms needs a number")?;
                 timeout = Some(Duration::from_millis(ms));
             }
+            "--fake-exit-after" | "--fake-timeouts-after" | "--max-bytes" => {
+                let n: usize = it
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .ok_or(format!("{a} needs a number"))?;
+                match a {
+                    "--fake-exit-after" => fake.exit_after = Some(n),
+                    "--fake-timeouts-after" => fake.timeouts_after = Some(n),
+                    _ => max_bytes = Some(n),
+                }
+            }
             other => return Err(format!("args: unknown option `{other}`")),
         }
     }
@@ -353,6 +408,9 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
     // Startup keeps the default timeout so that a slow machine does not fail `init`.
     if let (Some(p), Some(t)) = (loaded.plugins.as_mut(), timeout) {
         p.set_timeout(t);
+    }
+    if let (Some(p), Some(n)) = (loaded.plugins.as_mut(), max_bytes) {
+        p.set_max_file_bytes(n);
     }
     out.push_str("rules:\n");
     for r in &loaded.registry.rules {
@@ -391,8 +449,9 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut types = match backend {
         "none" => plugins::Types::off("types are off"),
         "fake" => {
-            let (dir, log) = (dir.to_path_buf(), Rc::clone(&log));
-            plugins::Types::lazy(move || Box::new(FakeTypes { dir, log }))
+            fake.dir = dir.to_path_buf();
+            fake.log = Rc::clone(&log);
+            plugins::Types::lazy(move || Box::new(fake))
         }
         "unavailable" => plugins::Types::lazy(|| Box::new(Unavailable)),
         other => return Err(format!("args: unknown types backend `{other}`")),
@@ -446,6 +505,14 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
         .collect();
     out.push_str("report:\n");
     out.push_str(&output::text(&reports, Summary::of(&reports, fixed_total)));
+    if let Some(p) = loaded.plugins.as_ref() {
+        for f in p.failures() {
+            out.push_str(&format!("error: {f}\n"));
+        }
+        if let Some(note) = p.note() {
+            out.push_str(&format!("note: {note}\n"));
+        }
+    }
     if let Some(note) = types.note() {
         out.push_str(&format!("note: {note}\n"));
     }

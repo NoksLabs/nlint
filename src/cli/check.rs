@@ -8,10 +8,12 @@
 //! `--types`. With rust-analyzer, the server is started for the workspace root (the nearest
 //! directory at or above the config directory whose `Cargo.toml` has `[workspace]`, else the
 //! config directory) the first time an enabled rule needs types. When types are off or not
-//! usable, type-aware rules are skipped with one note on stderr.
+//! usable, or rust-analyzer stops during the run, type-aware rules are skipped with one note
+//! on stderr, which also counts type queries that timed out.
 //!
 //! Exit codes: 0 when no error-level diagnostics remain, 1 when some do, 2 on usage, config or
-//! I/O errors, and with `--require-types` when type-aware rules had to be skipped.
+//! I/O errors, when the plugin host crashed, hung or failed a call, and with `--require-types`
+//! when type-aware rules had to be skipped or type queries timed out.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -278,14 +280,27 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
         .iter()
         .flat_map(|r| r.diagnostics)
         .any(|(_, s)| *s == Severity::Error);
+    // A host crash or failure is not a lint finding: no directive or severity hides it.
+    let host_failed = match &plugin_host {
+        Some(p) => {
+            for f in p.failures() {
+                err.push_str(&format!("nlint: error: {f}\n"));
+            }
+            if let Some(note) = p.note() {
+                err.push_str(&format!("nlint: note: {note}\n"));
+            }
+            !p.failures().is_empty()
+        }
+        None => false,
+    };
     if let Some(note) = types.note() {
         err.push_str(&format!("nlint: note: {note}\n"));
     }
-    let types_missing = opts.require_types && types.skipped() > 0;
+    let types_missing = opts.require_types && types.incomplete();
     if types_missing {
         err.push_str("nlint: error: --require-types: type-aware rules could not run\n");
     }
-    if io_error || types_missing {
+    if io_error || types_missing || host_failed {
         2
     } else if has_errors {
         1
@@ -338,7 +353,14 @@ fn workspace_root(base: &Path) -> PathBuf {
         let Ok(text) = fs::read_to_string(dir.join("Cargo.toml")) else {
             continue;
         };
-        if text.lines().any(|l| l.trim() == "[workspace]") {
+        // `[workspace]`, allowing spaces inside the brackets and a trailing comment.
+        let is_workspace = |l: &str| {
+            let l = l.split('#').next().unwrap_or("").trim();
+            l.strip_prefix('[')
+                .and_then(|l| l.strip_suffix(']'))
+                .is_some_and(|name| name.trim() == "workspace")
+        };
+        if text.lines().any(is_workspace) {
             return dir.to_path_buf();
         }
     }

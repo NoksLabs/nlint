@@ -241,13 +241,20 @@ src/main.rs:4:13: warning[local/option-unwrap]: `unwrap()` on `Option<u16>`
 That rule flags `port.unwrap()` on an `Option<u16>`, and leaves `"7".parse::<u32>().unwrap()` (a `Result`)
 alone.
 
-- `ctx.types.typeOf(node)` returns the type as rust-analyzer prints it, or `null` when it is unknown.
+- `ctx.types.typeOf(node)` returns the type as rust-analyzer prints it, or `null` when it is unknown. Ask
+  about an expression: for a node that is not one (the name `len` in `v.iter().len()`, or its argument list),
+  the answer is `null`, not the type of the enclosing call.
 - `ctx.types.implements(node, "::core::clone::Clone")` returns `"holds"`, `"notProven"` or `"unknown"`.
-  Never read `"unknown"` as "does not implement".
+  Never read `"unknown"` as "does not implement". It is `"unknown"` whenever rust-analyzer cannot evaluate the
+  question, for example for a type the file does not import (`Duration` without `use std::time::Duration`),
+  a closure or an `impl Trait` type.
 - A rule must set `meta.needs.types: true` to use `ctx.types`; without it, the call throws.
-- rust-analyzer starts only when an enabled rule needs types. When it cannot run (not installed, or the
-  workspace fails to load), type-aware rules are skipped with one note per run and the exit code does not
-  change. Pass `--require-types` to make that an error (exit 2), for CI.
+- rust-analyzer starts only when an enabled rule needs types. If loading the workspace takes more than two
+  seconds, nlint prints a line on stderr saying that it is waiting. When rust-analyzer cannot run (not
+  installed, or the workspace fails to load) or stops during the run, type-aware rules are skipped from then on
+  with one note per run and the exit code does not change. Type questions that rust-analyzer does not answer
+  in time are answered as `null` / `"unknown"` and counted in the same note. Pass `--require-types` to make
+  either case an error (exit 2), for CI.
 - Type-aware rules may run twice per file: a first pass records every type question so that nlint can ask
   rust-analyzer all of them at once, then the real pass answers them. Keep `create` and visitors free of
   side effects.
@@ -256,7 +263,13 @@ alone.
 
 - A plugin that fails to load (a syntax error, a missing file, a rule name that clashes) stops the run with
   exit 2.
-- A rule that throws is reported as a `plugin-error` diagnostic for that file; other rules still run.
+- A rule that throws, or reports a span outside the file, is reported as a `plugin-error` diagnostic for that
+  file; other rules still run.
+- A plugin host that crashes (for example a plugin calls `process.exit`) or stops answering for 60 seconds is
+  not a lint finding: nlint prints an `error:` line on stderr, skips plugin rules for the rest of the run, and
+  exits with 2. No suppression comment or `plugin-error` severity hides it.
+- Files larger than 8 MiB are not linted by plugin rules; one note on stderr lists them. Built-in and pattern
+  rules still lint them.
 - `console.log` output from plugins goes to stderr. Set `NLINT_PLUGIN_STDERR=0` to silence it.
 - Set `NLINT_NODE` to choose the Node binary. By default, `node` is taken from `PATH`.
 
