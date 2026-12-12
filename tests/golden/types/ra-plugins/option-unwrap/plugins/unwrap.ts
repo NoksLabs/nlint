@@ -7,7 +7,7 @@ const unwrapCall = (ctx: Context, node: SyntaxNode) => {
 };
 
 export default definePlugin({
-  name: "m6",
+  name: "unwrap",
   rules: {
     // Type-aware: only `Option::unwrap`, not `Result::unwrap`.
     "option-unwrap": defineRule({

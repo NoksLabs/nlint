@@ -1,5 +1,5 @@
 {
-  "plugins": ["./plugins/m6.ts"],
+  "plugins": ["./plugins/unwrap.ts"],
   "types": "auto",
-  "rules": { "m6/option-unwrap": "error", "m6/any-unwrap": "warn" }
+  "rules": { "unwrap/option-unwrap": "error", "unwrap/any-unwrap": "warn" }
 }

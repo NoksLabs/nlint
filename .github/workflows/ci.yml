@@ -1,34 +1,47 @@
 name: CI
 
+# Pushes to main and pull requests, so a pull request branch is not built twice. Actions are pinned
+# by commit; the comment names the release.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   check:
-    name: check (${{ matrix.os }})
+    name: check (${{ matrix.os }}, Node ${{ matrix.node }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
+        # The minimum for plugins (src/host/mod.rs MIN_NODE) everywhere, the current release on Linux.
+        node: [24.24.0]
+        include:
+          - os: ubuntu-24.04
+            node: current
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the pinned toolchain (rust-toolchain.toml)
         run: rustup toolchain install
-      - name: Install Node (minimum for plugins, src/host/mod.rs MIN_NODE)
-        uses: actions/setup-node@v7
+      - name: Install Node ${{ matrix.node }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.24.0
+          node-version: ${{ matrix.node }}
       - name: Format
         run: cargo fmt --check
       - name: Clippy
@@ -37,6 +50,8 @@ jobs:
         run: cargo build --locked
       - name: No dependencies
         run: bash scripts/check-no-deps.sh
+      - name: Lint this repository with nlint (root nlint.json)
+        run: cargo run --locked --quiet -- check
       - name: Golden tests (json)
         run: cargo run --locked --quiet -- dev json --golden tests/golden/json
       - name: Golden tests (types, no rust-analyzer)
@@ -59,7 +74,7 @@ jobs:
         id: ra-pin
         run: echo "commit=$(bash scripts/fetch-ra-testdata.sh --print-commit)" >> "$GITHUB_OUTPUT"
       - name: Cache rust-analyzer test_data
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/ra-test-data
           key: ra-test-data-${{ steps.ra-pin.outputs.commit }}
@@ -92,3 +107,37 @@ jobs:
             --golden tests/golden/plugins > target/old-node.out || true
           grep -q 'plugins need Node.js 24.24.0 or later, but target/old-node/node is 24.22.1' \
             target/old-node.out
+
+  # rust-analyzer from rustup, for the type-aware plugin goldens that need a real backend.
+  types:
+    name: types (rust-analyzer)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain (rust-toolchain.toml) and rust-analyzer
+        run: |
+          rustup toolchain install
+          rustup component add rust-analyzer
+          rust-analyzer --version
+      - name: Install Node (minimum for plugins)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+      - name: Build
+        run: cargo build --locked
+      - name: Golden tests (types, rust-analyzer plugins)
+        run: ./target/debug/nlint dev plugins --golden tests/golden/types/ra-plugins
+
+  # install.ps1 against a local server, and the `nlint upgrade` swap of a running nlint.exe.
+  install-windows:
+    name: install (windows-2025)
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: Build
+        run: cargo build --locked
+      - name: install.ps1 and nlint upgrade end to end
+        shell: pwsh
+        run: pwsh -NoProfile -File tests/golden/install/install-ps1.ps1 target/debug/nlint.exe

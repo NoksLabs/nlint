@@ -13,8 +13,8 @@ pub mod dev;
 pub mod dump;
 mod edition;
 mod event;
-// The ported grammar keeps upstream's prefix and macro entry points; the pattern compiler (M3)
-// is expected to use them.
+// The ported grammar keeps upstream's prefix and macro entry points, some of them not yet used
+// by the pattern compiler.
 #[allow(dead_code)]
 mod grammar;
 mod input;

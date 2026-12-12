@@ -28,3 +28,25 @@ v0.2.0
 error: invalid version `v` (expected latest, v0.2.0 or 0.2.0)
 > version next
 error: invalid version `next` (expected latest, v0.2.0 or 0.2.0)
+> version 1.2.3-rc.1
+v1.2.3-rc.1
+> version v10.20.30-beta2
+v10.20.30-beta2
+> version v0/../x
+error: invalid version `v0/../x` (expected latest, v0.2.0 or 0.2.0)
+> version 0.2
+error: invalid version `0.2` (expected latest, v0.2.0 or 0.2.0)
+> version 0.2.0.1
+error: invalid version `0.2.0.1` (expected latest, v0.2.0 or 0.2.0)
+> version 0.2.0-
+error: invalid version `0.2.0-` (expected latest, v0.2.0 or 0.2.0)
+> version 0.2.0-rc/1
+error: invalid version `0.2.0-rc/1` (expected latest, v0.2.0 or 0.2.0)
+> version 0.2.0+build
+error: invalid version `0.2.0+build` (expected latest, v0.2.0 or 0.2.0)
+> version v0.2.0x
+error: invalid version `v0.2.0x` (expected latest, v0.2.0 or 0.2.0)
+> version vv0.2.0
+error: invalid version `vv0.2.0` (expected latest, v0.2.0 or 0.2.0)
+> version 01.2.3
+v01.2.3
