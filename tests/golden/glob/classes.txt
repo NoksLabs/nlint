@@ -1,0 +1,23 @@
+[abc].rs b.rs
+[abc].rs d.rs
+[a-c].rs b.rs
+[a-c].rs B.rs
+[!a-c].rs d.rs
+[!a-c].rs a.rs
+[^a-c].rs d.rs
+[]].rs ].rs
+[a-].rs -.rs
+[a-].rs a.rs
+file[0-9][0-9].rs file42.rs
+file[0-9][0-9].rs file4x.rs
+\*.rs *.rs
+\*.rs a.rs
+[*].rs *.rs
+# Unicode is matched by character, not by byte.
+?.rs é.rs
+[é].rs é.rs
+# Errors.
+[abc.rs a.rs
+[z-a].rs a.rs
+a\ a
+a//b a/b

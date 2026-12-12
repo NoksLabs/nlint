@@ -1,0 +1,26 @@
+directives:
+  2:35 nlint-disable-line [nlint/dbg-macro@2:57]
+  3:36 nlint-disable-line
+  4:36 nlint-disable-line [nlint/dbg-macro@4:58]
+  5:16 nlint-disable-line
+  6:13 nlint-disable-line
+report:
+input.rs:4:13: warning[nlint/todo-macro]: hit
+input.rs:4:36: warning[unused-directive]: unused `nlint-disable-line` comment: it suppressed nothing
+  fix: remove the comment
+input.rs:5:16: warning[unused-directive]: unused `nlint-disable-line` comment: it suppressed nothing
+  fix: remove the comment
+input.rs:6:13: warning[unused-directive]: unused `nlint-disable-line` comment: it suppressed nothing
+  fix: remove the comment
+4 problems (0 errors, 4 warnings), 3 fixable with --fix
+fixed (3 fixes):
+fn main() {
+    let a = HIT(nlint/dbg-macro); // nlint-disable-line nlint/dbg-macro
+    let b = HIT(nlint/todo-macro); /* nlint-disable-line */
+    let c = HIT(nlint/todo-macro);
+    let d = 1;
+    let e = 2;
+}
+report after fix:
+input.rs:4:13: warning[nlint/todo-macro]: hit
+1 problem (0 errors, 1 warning)

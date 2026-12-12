@@ -1,0 +1,5 @@
+directives:
+  2:1 nlint-disable-file [nlint/dbg-macro@2:23] -- generated code
+report:
+input.rs:1:32: warning[nlint/todo-macro]: hit
+1 problem (0 errors, 1 warning)

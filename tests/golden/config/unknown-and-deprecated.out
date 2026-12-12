@@ -1,0 +1,12 @@
+plugins: []
+rule unknown-rule = error
+rule nlint/unimplemented-macro = error
+rule nlint/no-such-rule = warn
+override 0: files ["tests/**"], 2 rules
+ignore: []
+nlint.json:3:39: error[unknown-rule]: unknown rule `nlint/unwrap-usd`
+nlint.json:3:66: warning[deprecated-rule]: rule `nlint/unimplemented-macro` is deprecated; use `nlint/todo-macro`
+nlint.json:7:5: warning[deprecated-rule]: rule `nlint/unimplemented-macro` is deprecated; use `nlint/todo-macro`
+nlint.json:8:5: error[unknown-rule]: unknown rule `nlint/no-such-rule`
+4 problems (2 errors, 2 warnings)
+tests/a.rs: unused-directive=warn unknown-rule=error deprecated-rule=warn nlint/unwrap-used=off nlint/dbg-macro=warn nlint/todo-macro=warn

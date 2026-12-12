@@ -1,0 +1,7 @@
+$ nlint check --fix
+fixed 3 problems
+exit: 0
+=== src/lib.rs after fix
+fn main() {
+    let a = 1;
+}

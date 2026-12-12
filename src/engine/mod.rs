@@ -1,6 +1,20 @@
-//! Rule registry, dispatch, directives, severity, fixer and output. Implemented in M2.
+//! Rule registry, dispatch, directives, severity, fixer and output.
+//!
+//! [`lint`] runs every enabled rule over a parsed file, dispatching each rule only to the node
+//! kinds it declares (`NodeIndex::of_kind`, skipping rules whose kinds are absent, as oxc does),
+//! then applies directives and adds the built-in reports. [`lint_and_fix`] repeats that with
+//! the fixer for up to [`fixer::MAX_PASSES`] passes.
 
-use crate::syntax::Kind;
+pub mod directives;
+pub mod fixer;
+pub mod output;
+pub mod rules;
+pub mod syntax_api;
+
+use std::collections::HashMap;
+
+pub use rules::{Registry, Rule};
+pub use syntax_api::Kind;
 
 /// A byte range in UTF-8 source, `start..end`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -75,4 +89,178 @@ pub struct RuleMeta {
     pub kinds: Vec<Kind>,
     pub replaced_by: Option<String>,
     pub docs: String,
+}
+
+impl Severity {
+    pub fn parse(s: &str) -> Option<Severity> {
+        match s {
+            "off" => Some(Severity::Off),
+            "warn" => Some(Severity::Warn),
+            "error" => Some(Severity::Error),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Severity::Off => "off",
+            Severity::Warn => "warn",
+            Severity::Error => "error",
+        }
+    }
+}
+
+/// Byte offset to line and column.
+pub struct LineIndex {
+    starts: Vec<u32>,
+}
+
+impl LineIndex {
+    pub fn new(source: &str) -> LineIndex {
+        let mut starts = vec![0];
+        starts.extend(source.match_indices('\n').map(|(i, _)| i as u32 + 1));
+        LineIndex { starts }
+    }
+
+    /// 0-based line of `offset`.
+    pub fn line(&self, offset: u32) -> u32 {
+        (self.starts.partition_point(|&s| s <= offset) - 1) as u32
+    }
+
+    /// 1-based line and 1-based column in Unicode scalar values.
+    pub fn line_col(&self, source: &str, offset: u32) -> (u32, u32) {
+        let line = self.line(offset);
+        let start = self.starts[line as usize] as usize;
+        let end = (offset as usize).min(source.len());
+        let col = source
+            .get(start..end)
+            .map_or(end - start, |s| s.chars().count());
+        (line + 1, col as u32 + 1)
+    }
+}
+
+/// Rule severities for one file: explicit settings over each rule's default.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub severities: HashMap<String, Severity>,
+}
+
+impl Settings {
+    pub fn severity(&self, registry: &Registry, rule: &str) -> Severity {
+        match self.severities.get(rule) {
+            Some(&s) => s,
+            None => registry
+                .get(rule)
+                .map_or(Severity::Off, |r| r.meta.default_severity),
+        }
+    }
+}
+
+/// A diagnostic with its resolved severity.
+pub type Reported = directives::Reported;
+
+/// Lints `source`: rules, then directives and built-in reports. Sorted by position.
+pub fn lint(source: &str, registry: &Registry, settings: &Settings) -> Vec<Reported> {
+    let tree = syntax_api::parse(source);
+    let index = syntax_api::index(&tree);
+    let mut raw = Vec::new();
+    for rule in &registry.rules {
+        let rules::Check::Node(check) = rule.check else {
+            continue;
+        };
+        let severity = settings.severity(registry, &rule.meta.name);
+        if severity == Severity::Off || !rule.meta.kinds.iter().any(|&k| index.is_present(k)) {
+            continue;
+        }
+        let ctx = rules::Ctx {
+            tree: &tree,
+            rule: &rule.meta.name,
+        };
+        let mut out = Vec::new();
+        for &kind in &rule.meta.kinds {
+            for &node in index.of_kind(kind) {
+                check(&ctx, node, &mut out);
+            }
+        }
+        // A rule may only report under its own name.
+        raw.extend(out.into_iter().map(|mut d| {
+            d.rule.clone_from(&rule.meta.name);
+            (d, severity)
+        }));
+    }
+    let comments = comment_spans(&tree);
+    finish(source, &comments, raw, registry, settings)
+}
+
+/// Spans of the comment tokens of `tree`.
+pub fn comment_spans(tree: &syntax_api::Tree) -> Vec<Span> {
+    let len = tree.source.len() as u32;
+    (0..tree.tok_kind.len())
+        .filter(|&t| Kind(tree.tok_kind[t]) == syntax_api::kinds::COMMENT)
+        .map(|t| Span {
+            start: tree.tok_start[t],
+            end: tree.tok_start.get(t + 1).copied().unwrap_or(len),
+        })
+        .collect()
+}
+
+/// Applies directives to `raw` and sorts. Shared by [`lint`] and `nlint dev directives`.
+pub fn finish(
+    source: &str,
+    comments: &[Span],
+    raw: Vec<Reported>,
+    registry: &Registry,
+    settings: &Settings,
+) -> Vec<Reported> {
+    let lines = LineIndex::new(source);
+    let mut dirs = directives::parse(source, comments);
+    let severity_of = |name: &str| settings.severity(registry, name);
+    let mut out = directives::apply(source, &lines, &mut dirs, raw, registry, &severity_of);
+    out.sort_by(|a, b| {
+        (a.0.span, &a.0.rule, &a.0.message).cmp(&(b.0.span, &b.0.rule, &b.0.message))
+    });
+    out
+}
+
+/// The result of linting one file with fixes applied.
+pub struct Fixed {
+    /// The final text (equal to the input when nothing was fixed).
+    pub source: String,
+    pub fixes_applied: usize,
+    /// Diagnostics of the final text.
+    pub diagnostics: Vec<Reported>,
+}
+
+/// Lints, applies safe fixes, and re-lints, up to [`fixer::MAX_PASSES`] fix passes.
+pub fn lint_and_fix(source: &str, registry: &Registry, settings: &Settings) -> Fixed {
+    fix_loop(source, |text| lint(text, registry, settings))
+}
+
+/// The fix loop over any lint function: lint, apply the safe fixes that do not conflict,
+/// repeat while something changed, at most [`fixer::MAX_PASSES`] times.
+pub fn fix_loop(source: &str, mut lint: impl FnMut(&str) -> Vec<Reported>) -> Fixed {
+    let mut text = source.to_string();
+    let mut total = 0;
+    let mut diagnostics = lint(&text);
+    for _ in 0..fixer::MAX_PASSES {
+        let fixes: Vec<&Fix> = diagnostics
+            .iter()
+            .filter_map(|(d, _)| d.fix.as_ref())
+            .collect();
+        if fixes.is_empty() {
+            break;
+        }
+        let (next, applied) = fixer::apply(&text, &fixes);
+        if applied == 0 || next == text {
+            break;
+        }
+        total += applied;
+        text = next;
+        diagnostics = lint(&text);
+    }
+    Fixed {
+        source: text,
+        fixes_applied: total,
+        diagnostics,
+    }
 }

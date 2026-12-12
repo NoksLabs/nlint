@@ -1,0 +1,3 @@
+$ nlint check --format xml
+usage error: unknown format `xml` (text, json)
+exit: 2

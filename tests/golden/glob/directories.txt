@@ -1,0 +1,14 @@
+# A trailing / on the pattern matches directories only.
+target/ target/
+target/ target
+target/ target/debug/main.rs
+target/ crates/x/target/debug/main.rs
+/target/ crates/x/target/debug/main.rs
+# A pattern that matches a directory matches everything below it.
+generated generated/a.rs
+generated generated/
+generated src/generated/deep/a.rs
+src/gen src/gen/x.rs
+src/gen src/generator.rs
+*.pb.rs src/api.pb.rs
+*.pb.rs src/api.rs

@@ -1,0 +1,12 @@
+directives:
+  1:1 nlint-disable-next-line [nlint/dbg-macro@1:28]
+  3:1 nlint-disable-next-line
+report:
+input.rs:1:1: warning[unused-directive]: unused `nlint-disable-next-line` comment: it suppressed nothing
+  fix: remove the comment
+input.rs:3:1: warning[unused-directive]: unused `nlint-disable-next-line` comment: it suppressed nothing
+  fix: remove the comment
+2 problems (0 errors, 2 warnings), 2 fixable with --fix
+fixed (2 fixes):
+fn main() {}
+report after fix:

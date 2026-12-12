@@ -1,0 +1,8 @@
+$ nlint check
+nlint.json:2:43: warning[unknown-rule]: unknown rule `nlint/no-such-rule`
+src/main.rs:2:5: error[unused-directive]: unused `nlint-disable-next-line` comment: it suppressed nothing
+  fix: remove the comment
+src/nested/deep.rs:1:1: warning[unused-directive]: unused `nlint-disable` comment: it suppressed nothing
+  fix: remove the comment
+3 problems (1 error, 2 warnings), 2 fixable with --fix
+exit: 1

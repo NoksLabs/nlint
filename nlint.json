@@ -1,0 +1,3 @@
+{
+  "ignore": ["tests/golden/", "tests/golden-pending/"]
+}

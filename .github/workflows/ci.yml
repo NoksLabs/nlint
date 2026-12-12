@@ -33,13 +33,27 @@ jobs:
         run: cargo build --locked
       - name: No dependencies
         run: bash scripts/check-no-deps.sh
+      - name: Golden tests (json)
+        run: cargo run --locked --quiet -- dev json --golden tests/golden/json
+      - name: Golden tests (types, no rust-analyzer)
+        run: |
+          NLINT_RUST_ANALYZER=/nonexistent cargo run --locked --quiet -- \
+            dev types tests/golden/types/unavailable.rs 37 38 --implements ::core::clone::Clone --locations \
+            > target/types-unavailable.out
+          diff -u tests/golden/types/unavailable.out target/types-unavailable.out
+      - name: Golden tests (glob, config, directives, check)
+        run: |
+          cargo run --locked --quiet -- dev glob --golden tests/golden/glob
+          cargo run --locked --quiet -- dev config --golden tests/golden/config
+          cargo run --locked --quiet -- dev directives --golden tests/golden/directives
+          cargo run --locked --quiet -- dev check --golden tests/golden/check
       - name: Golden tests (syntax)
         run: cargo run --locked --quiet -- dev parse --golden tests/golden/syntax
       - name: rust-analyzer test_data pin
         id: ra-pin
         run: echo "commit=$(bash scripts/fetch-ra-testdata.sh --print-commit)" >> "$GITHUB_OUTPUT"
       - name: Cache rust-analyzer test_data
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: target/ra-test-data
           key: ra-test-data-${{ steps.ra-pin.outputs.commit }}

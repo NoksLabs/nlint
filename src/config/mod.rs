@@ -1,1 +1,232 @@
-//! `nlint.json` (JSONC), overrides and globs. Implemented in M2.
+//! `nlint.json`: read as JSONC through [`crate::json`].
+//!
+//! ```jsonc
+//! {
+//!   "plugins": ["./plugins/local.ts"],
+//!   "types": "auto",
+//!   "rules": { "nlint/unwrap-used": "error", "nlint/dbg-macro": ["warn", { "any": "options" }] },
+//!   "overrides": [{ "files": ["tests/**"], "rules": { "nlint/unwrap-used": "off" } }],
+//!   "ignore": ["generated/", "*.pb.rs"]
+//! }
+//! ```
+//!
+//! A rule setting is a severity (`"off"`, `"warn"`, `"error"`) or `[severity, options]`.
+//! Overrides apply in order to files matching any of their `files` globs; later ones win.
+//! Globs are relative to the directory of the config file (see [`glob`]).
+//! `types` is kept as raw JSON for the type backend (M6). Unknown keys are errors.
+
+pub mod glob;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::engine::directives::{builtin, deprecated_message, unknown_message};
+use crate::engine::rules::{DEPRECATED_RULE, UNKNOWN_RULE};
+use crate::engine::{Registry, Reported, Settings, Severity, Span};
+use crate::json::{self, ParseOptions, Value};
+
+pub use glob::Glob;
+
+pub const FILE_NAME: &str = "nlint.json";
+
+/// Directories skipped while walking, in addition to `ignore`.
+pub const DEFAULT_IGNORE: [&str; 3] = [".git/", "target/", "node_modules/"];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuleSetting {
+    pub name: String,
+    pub severity: Severity,
+    pub options: Option<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Override {
+    pub files: Vec<Glob>,
+    pub rules: Vec<RuleSetting>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Config {
+    /// The file this was read from; `None` for the default config.
+    pub path: Option<PathBuf>,
+    /// The raw text, used to point at rule names in diagnostics.
+    pub source: String,
+    pub plugins: Vec<String>,
+    pub types: Option<Value>,
+    pub rules: Vec<RuleSetting>,
+    pub overrides: Vec<Override>,
+    pub ignore: Vec<Glob>,
+}
+
+/// Reads and parses a config file. Errors are prefixed with the path.
+pub fn load(path: &Path) -> Result<Config, String> {
+    let shown = path.display().to_string().replace('\\', "/");
+    let src = fs::read_to_string(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("{shown}: no such file or directory"),
+        _ => format!("{shown}: {e}"),
+    })?;
+    let mut config = parse(&src).map_err(|e| format!("{shown}: {e}"))?;
+    config.path = Some(path.to_path_buf());
+    Ok(config)
+}
+
+/// Parses config text.
+pub fn parse(src: &str) -> Result<Config, String> {
+    let value = json::parse_with(src, ParseOptions::JSONC).map_err(|e| e.to_string())?;
+    let Value::Object(members) = value else {
+        return Err("expected an object at the top level".to_string());
+    };
+    let mut config = Config {
+        source: src.to_string(),
+        ..Config::default()
+    };
+    for (key, v) in members {
+        match key.as_str() {
+            "$schema" => {}
+            "plugins" => config.plugins = strings(&v, "plugins")?,
+            "types" => config.types = Some(v),
+            "rules" => config.rules = rule_settings(&v, "rules")?,
+            "ignore" => config.ignore = globs(&v, "ignore")?,
+            "overrides" => {
+                let Value::Array(items) = v else {
+                    return Err("`overrides`: expected an array".to_string());
+                };
+                for (i, item) in items.iter().enumerate() {
+                    let at = format!("overrides[{i}]");
+                    let Value::Object(fields) = item else {
+                        return Err(format!("`{at}`: expected an object"));
+                    };
+                    let mut files = None;
+                    let mut rules = Vec::new();
+                    for (k, fv) in fields {
+                        match k.as_str() {
+                            "files" => files = Some(globs(fv, &format!("{at}.files"))?),
+                            "rules" => rules = rule_settings(fv, &format!("{at}.rules"))?,
+                            other => return Err(format!("`{at}`: unknown key `{other}`")),
+                        }
+                    }
+                    let files = files.ok_or_else(|| format!("`{at}`: missing `files`"))?;
+                    config.overrides.push(Override { files, rules });
+                }
+            }
+            other => return Err(format!("unknown key `{other}`")),
+        }
+    }
+    Ok(config)
+}
+
+fn strings(v: &Value, at: &str) -> Result<Vec<String>, String> {
+    match v {
+        Value::String(s) => Ok(vec![s.clone()]),
+        Value::Array(items) => items
+            .iter()
+            .map(|i| match i {
+                Value::String(s) => Ok(s.clone()),
+                _ => Err(format!("`{at}`: expected strings")),
+            })
+            .collect(),
+        _ => Err(format!("`{at}`: expected a string or an array of strings")),
+    }
+}
+
+fn globs(v: &Value, at: &str) -> Result<Vec<Glob>, String> {
+    strings(v, at)?
+        .iter()
+        .map(|s| Glob::new(s).map_err(|e| format!("`{at}`: {e}")))
+        .collect()
+}
+
+fn rule_settings(v: &Value, at: &str) -> Result<Vec<RuleSetting>, String> {
+    let Value::Object(members) = v else {
+        return Err(format!("`{at}`: expected an object"));
+    };
+    let bad = |name: &str| {
+        format!("`{at}.{name}`: expected \"off\", \"warn\", \"error\" or [severity, options]")
+    };
+    members
+        .iter()
+        .map(|(name, setting)| {
+            let (sev, options) = match setting {
+                Value::String(s) => (s.as_str(), None),
+                Value::Array(items) => match items.as_slice() {
+                    [Value::String(s)] => (s.as_str(), None),
+                    [Value::String(s), opts] => (s.as_str(), Some(opts.clone())),
+                    _ => return Err(bad(name)),
+                },
+                _ => return Err(bad(name)),
+            };
+            let severity = Severity::parse(sev).ok_or_else(|| bad(name))?;
+            Ok(RuleSetting {
+                name: name.clone(),
+                severity,
+                options,
+            })
+        })
+        .collect()
+}
+
+impl Config {
+    /// Settings for the file at `rel` (relative to the config directory, `/`-separated).
+    pub fn settings_for(&self, rel: &str) -> Settings {
+        let mut settings = Settings::default();
+        let mut apply = |rules: &[RuleSetting]| {
+            for r in rules {
+                settings.severities.insert(r.name.clone(), r.severity);
+            }
+        };
+        apply(&self.rules);
+        for o in &self.overrides {
+            if o.files.iter().any(|g| g.matches(rel, false)) {
+                apply(&o.rules);
+            }
+        }
+        settings
+    }
+
+    /// Whether the walk skips `rel`. [`DEFAULT_IGNORE`] applies to directories only.
+    pub fn is_ignored(&self, rel: &str, is_dir: bool) -> bool {
+        DEFAULT_IGNORE
+            .iter()
+            .any(|p| Glob::new(p).is_ok_and(|g| g.matches(rel, is_dir)))
+            || self.ignore.iter().any(|g| g.matches(rel, is_dir))
+    }
+
+    /// `unknown-rule` and `deprecated-rule` reports for rule names in this config, pointing
+    /// at the quoted name in the config text. Severities come from the top-level `rules`.
+    pub fn check_rule_names(&self, registry: &Registry) -> Vec<Reported> {
+        let settings = self.settings_for("");
+        let mut out = Vec::new();
+        // The n-th setting of a name points at the n-th occurrence of `"name"` in the text.
+        let mut seen: Vec<&str> = Vec::new();
+        let names = self
+            .rules
+            .iter()
+            .chain(self.overrides.iter().flat_map(|o| &o.rules));
+        for r in names {
+            let quoted = format!("\"{}\"", r.name);
+            let nth = seen.iter().filter(|&&n| n == r.name).count();
+            seen.push(&r.name);
+            let span = match self.source.match_indices(&quoted).nth(nth) {
+                Some((i, _)) => Span {
+                    start: i as u32,
+                    end: (i + quoted.len()) as u32,
+                },
+                None => Span { start: 0, end: 0 },
+            };
+            let (rule, message) = match registry.get(&r.name) {
+                None => (UNKNOWN_RULE, unknown_message(&r.name)),
+                Some(rule) if rule.meta.replaced_by.is_some() => (
+                    DEPRECATED_RULE,
+                    deprecated_message(&r.name, rule.meta.replaced_by.as_deref()),
+                ),
+                Some(_) => continue,
+            };
+            let severity = settings.severity(registry, rule);
+            if severity != Severity::Off {
+                out.push((builtin(rule, span, message), severity));
+            }
+        }
+        out.sort_by_key(|(d, _)| d.span);
+        out
+    }
+}

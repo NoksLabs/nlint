@@ -1,0 +1,7 @@
+plugins: []
+rule unknown-rule = off
+rule deprecated-rule = off
+rule nlint/nope = error
+rule nlint/unimplemented-macro = warn
+ignore: []
+src/lib.rs: unused-directive=warn unknown-rule=off deprecated-rule=off nlint/unwrap-used=off nlint/dbg-macro=warn nlint/todo-macro=warn

@@ -1,5 +1,8 @@
 //! Command-line entry point. Argument parsing is hand-written (no crates).
 
+mod check;
+mod dev;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const HELP: &str = "\
@@ -8,11 +11,11 @@ nlint: a lightweight, type-aware linter for Rust
 Usage: nlint <COMMAND> [OPTIONS]
 
 Commands:
-  check      Lint files and report diagnostics
-  fix        Lint files and apply safe fixes
+  check      Lint files and report diagnostics (check [PATHS] [--fix] [--format text|json] [--config FILE])
+  fix        Lint files and apply safe fixes (same as check --fix)
   init       Create nlint.json and nlint.d.ts
   upgrade    Replace this binary with the latest release
-  dev        Developer tools (dev parse <file>)
+  dev        Developer tools (dev json|glob|config|directives|check|types|parse ...)
 
 Options:
   -h, --help     Print help
@@ -37,13 +40,37 @@ pub fn run(args: impl IntoIterator<Item = String>) -> u8 {
             println!("nlint {VERSION}");
             0
         }
-        "dev" if args.get(1).is_some_and(|s| s == "parse") => crate::syntax::dev::run(&args[2..]),
+        "check" => check::main(&args[1..], false),
+        "fix" => check::main(&args[1..], true),
+        "dev" => run_dev(&args[1..]),
         cmd if SUBCOMMANDS.contains(&cmd) => {
             eprintln!("nlint: `{cmd}` is not implemented yet");
             2
         }
         other => {
             eprintln!("nlint: unknown command `{other}`\n\nRun `nlint --help` for usage.");
+            2
+        }
+    }
+}
+
+/// `nlint dev <name> ...`: one arm per developer command.
+fn run_dev(args: &[String]) -> u8 {
+    let rest = args.get(1..).unwrap_or_default();
+    match args.first().map(String::as_str) {
+        Some("json") => crate::json::dev::run(rest),
+        Some("glob") => dev::glob(rest),
+        Some("config") => dev::config(rest),
+        Some("directives") => dev::directives(rest),
+        Some("check") => dev::check(rest),
+        Some("types") => crate::types::dev::run(rest),
+        Some("parse") => crate::syntax::dev::run(rest),
+        Some(other) => {
+            eprintln!("nlint: unknown dev command `{other}`");
+            2
+        }
+        None => {
+            eprintln!("usage: nlint dev <json|glob|config|directives|check|types|parse> ...");
             2
         }
     }

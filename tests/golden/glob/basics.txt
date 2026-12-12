@@ -1,0 +1,26 @@
+# PATTERN PATH (a trailing / on PATH marks a directory)
+# Without a slash, a pattern matches at any depth.
+*.rs main.rs
+*.rs src/lib.rs
+*.rs src/lib.rsx
+*.rs src/notes.md
+lib.rs src/lib.rs
+lib.rs src/lib.rs.bak
+# With a slash, a pattern is anchored to the config directory.
+src/*.rs src/lib.rs
+src/*.rs src/a/b.rs
+src/*.rs nested/src/lib.rs
+/main.rs main.rs
+/main.rs src/main.rs
+./src/lib.rs src/lib.rs
+# ? matches one character, never /.
+?.rs a.rs
+?.rs ab.rs
+src?lib.rs src/lib.rs
+a?c abc
+# * never crosses /.
+src/*/mod.rs src/engine/mod.rs
+src/*/mod.rs src/a/b/mod.rs
+s*c/lib.rs src/lib.rs
+*b* abc
+**c abc

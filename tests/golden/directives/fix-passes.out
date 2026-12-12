@@ -1,0 +1,32 @@
+directives:
+  2:1 nlint-disable-next-line [nlint/dbg-macro@2:28]
+  3:1 nlint-disable-next-line [nlint/todo-macro@3:28]
+  4:1 nlint-disable-next-line [nlint/unwrap-used@4:28]
+  6:16 nlint-disable-line [nlint/dbg-macro@6:38] -- trailing comments lose their leading space
+  7:5 nlint-disable-next-line
+  8:5 nlint-disable-next-line [nlint/dbg-macro@8:32, nlint/todo-macro@8:49, nlint/unwrap-used@8:67]
+report:
+input.rs:2:1: warning[unused-directive]: unused `nlint-disable-next-line` comment: it suppressed nothing
+  fix: remove the comment
+input.rs:3:1: warning[unused-directive]: unused `nlint-disable-next-line` comment: it suppressed nothing
+  fix: remove the comment
+input.rs:4:1: warning[unused-directive]: unused `nlint-disable-next-line` comment: it suppressed nothing
+  fix: remove the comment
+input.rs:6:16: warning[unused-directive]: unused `nlint-disable-line` comment: it suppressed nothing
+  fix: remove the comment
+input.rs:7:5: warning[unused-directive]: unused `nlint-disable-next-line` comment: it suppressed nothing
+  fix: remove the comment
+input.rs:8:32: warning[unused-directive]: `nlint/dbg-macro` in this `nlint-disable-next-line` comment suppressed nothing
+  fix: remove `nlint/dbg-macro`
+input.rs:8:67: warning[unused-directive]: `nlint/unwrap-used` in this `nlint-disable-next-line` comment suppressed nothing
+  fix: remove `nlint/unwrap-used`
+7 problems (0 errors, 7 warnings), 7 fixable with --fix
+fixed (7 fixes):
+// Adjacent whole-line removals touch, so they need more than one fix pass.
+fn main() {
+    let a = 1;
+    let b = 2;
+    // nlint-disable-next-line nlint/todo-macro
+    let c = HIT(nlint/todo-macro);
+}
+report after fix:

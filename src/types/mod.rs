@@ -1,6 +1,13 @@
-//! Type information for type-aware rules. The rust-analyzer backend lands in M6.
+//! Type information for type-aware rules: the [`TypeBackend`] trait, the rust-analyzer
+//! backend and [`NoTypes`].
+
+pub mod dev;
+mod rust_analyzer;
+pub mod text;
 
 use std::path::{Path, PathBuf};
+
+pub use rust_analyzer::{Options, RustAnalyzer};
 
 use crate::engine::Span;
 

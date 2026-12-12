@@ -1,0 +1,24 @@
+directives:
+  2:5 nlint-disable-next-line [nlint/dbg-macro@2:32, nlint/todo-macro@2:49, nlint/unwrap-used@2:67]
+  4:5 nlint-disable-next-line [nlint/dbg-macro@4:32, nlint/todo-macro@4:48]
+  6:5 nlint-disable-next-line [nlint/dbg-macro@6:32, nlint/todo-macro@6:49]
+report:
+input.rs:2:32: warning[unused-directive]: `nlint/dbg-macro` in this `nlint-disable-next-line` comment suppressed nothing
+  fix: remove `nlint/dbg-macro`
+input.rs:2:67: warning[unused-directive]: `nlint/unwrap-used` in this `nlint-disable-next-line` comment suppressed nothing
+  fix: remove `nlint/unwrap-used`
+input.rs:4:32: warning[unused-directive]: `nlint/dbg-macro` in this `nlint-disable-next-line` comment suppressed nothing
+  fix: remove `nlint/dbg-macro`
+input.rs:6:49: warning[unused-directive]: `nlint/todo-macro` in this `nlint-disable-next-line` comment suppressed nothing
+  fix: remove `nlint/todo-macro`
+4 problems (0 errors, 4 warnings), 4 fixable with --fix
+fixed (4 fixes):
+fn main() {
+    // nlint-disable-next-line nlint/todo-macro
+    let a = HIT(nlint/todo-macro);
+    // nlint-disable-next-line nlint/todo-macro
+    let b = HIT(nlint/todo-macro);
+    // nlint-disable-next-line nlint/dbg-macro
+    let c = HIT(nlint/dbg-macro);
+}
+report after fix:

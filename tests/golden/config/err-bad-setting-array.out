@@ -1,0 +1,1 @@
+error: `rules.nlint/dbg-macro`: expected "off", "warn", "error" or [severity, options]

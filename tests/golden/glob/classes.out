@@ -1,0 +1,21 @@
+yes [abc].rs b.rs
+no  [abc].rs d.rs
+yes [a-c].rs b.rs
+no  [a-c].rs B.rs
+yes [!a-c].rs d.rs
+no  [!a-c].rs a.rs
+yes [^a-c].rs d.rs
+yes []].rs ].rs
+yes [a-].rs -.rs
+yes [a-].rs a.rs
+yes file[0-9][0-9].rs file42.rs
+no  file[0-9][0-9].rs file4x.rs
+yes \*.rs *.rs
+no  \*.rs a.rs
+yes [*].rs *.rs
+yes ?.rs é.rs
+yes [é].rs é.rs
+err [abc.rs: glob `[abc.rs`: unclosed `[`
+err [z-a].rs: glob `[z-a].rs`: invalid range `z-a`
+err a\: glob `a\`: trailing `\`
+err a//b: glob `a//b` has an empty segment
