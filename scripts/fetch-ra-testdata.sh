@@ -34,7 +34,7 @@ trap 'rm -rf "$work"' EXIT
 git -C "$work" init -q
 git -C "$work" config core.autocrlf false
 git -C "$work" remote add origin "$RA_REPO"
-git -C "$work" sparse-checkout set --no-cone "/$RA_PATH/"
+MSYS_NO_PATHCONV=1 git -C "$work" sparse-checkout set --no-cone "/$RA_PATH/"
 git -C "$work" fetch -q --depth 1 --filter=blob:none origin "$RA_COMMIT"
 git -C "$work" checkout -q FETCH_HEAD
 
