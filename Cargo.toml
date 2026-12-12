@@ -1,0 +1,17 @@
+[package]
+name = "nlint"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+description = "A lightweight, type-aware linter for Rust"
+license = "MIT"
+repository = "https://github.com/NoksLabs/nlint"
+publish = false
+
+# No third-party crates. Enforced by scripts/check-no-deps.sh.
+[dependencies]
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1
