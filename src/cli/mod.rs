@@ -2,6 +2,7 @@
 
 mod check;
 mod dev;
+mod upgrade;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -43,6 +44,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> u8 {
         "check" => check::main(&args[1..], false),
         "fix" => check::main(&args[1..], true),
         "dev" => run_dev(&args[1..]),
+        "upgrade" => upgrade::main(&args[1..]),
         cmd if SUBCOMMANDS.contains(&cmd) => {
             eprintln!("nlint: `{cmd}` is not implemented yet");
             2
@@ -64,6 +66,7 @@ fn run_dev(args: &[String]) -> u8 {
         Some("directives") => dev::directives(rest),
         Some("check") => dev::check(rest),
         Some("types") => crate::types::dev::run(rest),
+        Some("upgrade") => upgrade::dev(rest),
         // `dev parse` (M1) goes here.
         Some(other) => {
             eprintln!("nlint: unknown dev command `{other}`");
