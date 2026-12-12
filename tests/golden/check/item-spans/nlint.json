@@ -1,0 +1,5 @@
+{
+  "patterns": [
+    { "id": "local/empty-fn", "pattern": "fn $F() {}", "message": "`$F` is empty", "severity": "error" }
+  ]
+}

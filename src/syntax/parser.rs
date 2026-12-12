@@ -26,7 +26,16 @@ pub(crate) struct Parser<'t> {
     events: Vec<Event>,
     errors: Vec<String>,
     steps: Cell<u32>,
+    /// Markers started and not yet completed or abandoned: the nesting depth.
+    open: u32,
+    /// Set when `open` passed [`MAX_DEPTH`]: from then on the parser sees `EOF`, so the
+    /// grammar unwinds, and [`Parser::finish`] puts the rest of the input in an `ERROR` node.
+    halted: bool,
 }
+
+/// The deepest nesting of open nodes the grammar may build. The grammar is recursive, so this
+/// bounds its stack use; real code stays far below it.
+pub(crate) const MAX_DEPTH: u32 = 1_500;
 
 const PARSER_STEP_LIMIT: usize = if cfg!(debug_assertions) {
     150_000
@@ -42,11 +51,46 @@ impl<'t> Parser<'t> {
             events: Vec::with_capacity(2 * inp.len()),
             errors: Vec::new(),
             steps: Cell::new(0),
+            open: 0,
+            halted: false,
         }
     }
 
-    pub(crate) fn finish(self) -> (Vec<Event>, Vec<String>) {
+    pub(crate) fn finish(mut self) -> (Vec<Event>, Vec<String>) {
+        if self.halted && self.pos < self.inp.len() {
+            // The input after the point where nesting got too deep, as one `ERROR` node inside
+            // the root (or around everything when the entry abandoned its root).
+            let mut tail = vec![Event::Start {
+                kind: ERROR,
+                forward_parent: None,
+            }];
+            tail.extend((self.pos..self.inp.len()).map(|i| Event::Token {
+                kind: self.inp.kind(i),
+                n_raw_tokens: 1,
+            }));
+            tail.push(Event::Finish);
+            if matches!(self.events.last(), Some(Event::Finish)) {
+                let at = self.events.len() - 1;
+                self.events.splice(at..at, tail);
+            } else {
+                self.events.insert(
+                    0,
+                    Event::Start {
+                        kind: ERROR,
+                        forward_parent: None,
+                    },
+                );
+                self.events.extend(tail);
+                self.events.push(Event::Finish);
+            }
+        }
         (self.events, self.errors)
+    }
+
+    /// The kind of token `i`, or `EOF` once the parser has halted.
+    #[inline]
+    fn kind_at(&self, i: usize) -> SyntaxKind {
+        if self.halted { EOF } else { self.inp.kind(i) }
     }
 
     /// The kind of the current token, or `EOF`.
@@ -65,7 +109,7 @@ impl<'t> Parser<'t> {
         );
         self.steps.set(steps + 1);
 
-        self.inp.kind(self.pos + n)
+        self.kind_at(self.pos + n)
     }
 
     /// Whether the current token is `kind`.
@@ -101,7 +145,7 @@ impl<'t> Parser<'t> {
             T![<<=] => self.at_composite3(n, T![<], T![<], T![=]),
             T![>>=] => self.at_composite3(n, T![>], T![>], T![=]),
 
-            _ => self.inp.kind(self.pos + n) == kind,
+            _ => self.kind_at(self.pos + n) == kind,
         }
     }
 
@@ -154,15 +198,15 @@ impl<'t> Parser<'t> {
     }
 
     fn at_composite2(&self, n: usize, k1: SyntaxKind, k2: SyntaxKind) -> bool {
-        self.inp.kind(self.pos + n) == k1
-            && self.inp.kind(self.pos + n + 1) == k2
+        self.kind_at(self.pos + n) == k1
+            && self.kind_at(self.pos + n + 1) == k2
             && self.inp.is_joint(self.pos + n)
     }
 
     fn at_composite3(&self, n: usize, k1: SyntaxKind, k2: SyntaxKind, k3: SyntaxKind) -> bool {
-        self.inp.kind(self.pos + n) == k1
-            && self.inp.kind(self.pos + n + 1) == k2
-            && self.inp.kind(self.pos + n + 2) == k3
+        self.kind_at(self.pos + n) == k1
+            && self.kind_at(self.pos + n + 1) == k2
+            && self.kind_at(self.pos + n + 2) == k3
             && self.inp.is_joint(self.pos + n)
             && self.inp.is_joint(self.pos + n + 1)
     }
@@ -174,28 +218,36 @@ impl<'t> Parser<'t> {
 
     /// Whether the current token is the contextual keyword `kw`.
     pub(crate) fn at_contextual_kw(&self, kw: SyntaxKind) -> bool {
-        self.inp.contextual_kind(self.pos) == kw
+        !self.halted && self.inp.contextual_kind(self.pos) == kw
     }
 
     /// Whether the `n`th token is the contextual keyword `kw`.
     pub(crate) fn nth_at_contextual_kw(&self, n: usize, kw: SyntaxKind) -> bool {
-        self.inp.contextual_kind(self.pos + n) == kw
+        !self.halted && self.inp.contextual_kind(self.pos + n) == kw
     }
 
     /// Whether the `n`th token is a contextual keyword in `kinds`.
     pub(crate) fn nth_at_contextual_ts(&self, n: usize, kinds: TokenSet) -> bool {
-        kinds.contains(self.inp.contextual_kind(self.pos + n))
+        !self.halted && kinds.contains(self.inp.contextual_kind(self.pos + n))
     }
 
     /// Starts a node. Everything consumed until the marker is completed belongs to it.
     pub(crate) fn start(&mut self) -> Marker {
+        self.open += 1;
+        if self.open > MAX_DEPTH && !self.halted {
+            self.error("nesting too deep: the rest of the file is not parsed");
+            self.halted = true;
+        }
         let pos = self.events.len() as u32;
         self.push_event(Event::tombstone());
         Marker::new(pos)
     }
 
-    /// Consumes the next token, which must be `kind`.
+    /// Consumes the next token, which must be `kind` (nothing once the parser has halted).
     pub(crate) fn bump(&mut self, kind: SyntaxKind) {
+        if self.halted {
+            return;
+        }
         assert!(self.eat(kind));
     }
 
@@ -226,6 +278,7 @@ impl<'t> Parser<'t> {
                 _ => unreachable!(),
             }
             marker.defuse();
+            self.open -= 1;
             marker = new_marker;
         };
         self.pos += 1;
@@ -273,6 +326,10 @@ impl<'t> Parser<'t> {
 
     /// Records an error at the current position.
     pub(crate) fn error<T: Into<String>>(&mut self, message: T) {
+        // After a halt, the grammar unwinds over a fake `EOF`; its errors would only be noise.
+        if self.halted {
+            return;
+        }
         let err = self.errors.len() as u32;
         self.errors.push(message.into());
         self.push_event(Event::Error { err });
@@ -357,6 +414,7 @@ impl Marker {
     /// Finishes the node with kind `kind`.
     pub(crate) fn complete(mut self, p: &mut Parser<'_>, kind: SyntaxKind) -> CompletedMarker {
         self.defuse();
+        p.open -= 1;
         let idx = self.pos as usize;
         match &mut p.events[idx] {
             Event::Start { kind: slot, .. } => {
@@ -372,6 +430,7 @@ impl Marker {
     /// Drops the node; its children are attached to its parent.
     pub(crate) fn abandon(mut self, p: &mut Parser<'_>) {
         self.defuse();
+        p.open -= 1;
         let idx = self.pos as usize;
         if idx == p.events.len() - 1 {
             assert!(matches!(
@@ -425,6 +484,7 @@ impl CompletedMarker {
     /// Extends this completed marker to the left, up to `m`.
     pub(crate) fn extend_to(self, p: &mut Parser<'_>, mut m: Marker) -> CompletedMarker {
         m.defuse();
+        p.open -= 1;
         let idx = m.pos as usize;
         match &mut p.events[idx] {
             Event::Start { forward_parent, .. } => {

@@ -19,6 +19,16 @@ nlint check    # lint every .rs file under the current directory
 nlint fix      # apply safe fixes
 ```
 
+`nlint check` uses `--config FILE`, else the nearest `nlint.json` in the current directory or a parent directory
+(the search stops at the directory that holds `.git`), else the defaults. Globs in `ignore` and
+`overrides[].files` are relative to the config's directory, so running from a subdirectory gives the same result.
+A glob without `/` matches at any depth; a leading `/` or `./` anchors it to the config directory.
+
+A file that does not parse gets one `parse-error` warning at its first syntax error; rules still run on the
+recovered tree. Set `"parse-error": "error"` in `rules` to fail the run on it, or `"off"` to hide it. Each file is
+parsed with the edition of its crate's `Cargo.toml`; an edition newer than nlint knows is parsed as the newest one
+it knows. Nesting deeper than the parser's limit is a parse error, and the rest of that file is not linted.
+
 ## Install
 
 Release builds are single static binaries for macOS (Apple silicon and Intel), Linux (x86_64 and aarch64, musl)

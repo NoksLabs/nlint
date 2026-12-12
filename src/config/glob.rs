@@ -8,7 +8,7 @@
 //! - `\` escapes the next character.
 //!
 //! Placement follows `.gitignore`: a pattern without `/` (other than a trailing one) matches at any
-//! depth, as if it began with `**/`; a leading `/` anchors it to the config directory; a trailing
+//! depth, as if it began with `**/`; a leading `/` or `./` anchors it to the config directory; a trailing
 //! `/` matches directories only. A pattern that matches a directory also matches everything below it.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,9 +49,10 @@ impl Glob {
         if dir_only {
             p = &p[..p.len() - 1];
         }
-        let anchored = p.starts_with('/');
-        if anchored {
-            p = &p[1..];
+        // `/x` and `./x` are both anchored to the config directory.
+        let anchored = p.starts_with('/') || p.starts_with("./");
+        if let Some(rest) = p.strip_prefix('/') {
+            p = rest;
         } else if let Some(rest) = p.strip_prefix("./") {
             p = rest;
         }

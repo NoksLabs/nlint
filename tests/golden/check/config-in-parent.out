@@ -1,0 +1,4 @@
+$ (cd src) nlint check
+lib.rs:2:7: error[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+1 problem (1 error, 0 warnings)
+exit: 1

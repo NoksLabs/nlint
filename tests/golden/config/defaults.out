@@ -1,6 +1,6 @@
 plugins: []
 ignore: []
-src/main.rs: unused-directive=warn unknown-rule=warn deprecated-rule=warn nlint/unwrap-used=off nlint/dbg-macro=warn nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off
+src/main.rs: unused-directive=warn unknown-rule=warn deprecated-rule=warn parse-error=warn nlint/unwrap-used=off nlint/dbg-macro=warn nlint/todo-macro=warn nlint/flow-demo-map-unwrap=off
 target/: ignored
 target/debug/build.rs: ignored
 node_modules/x/y.rs: ignored

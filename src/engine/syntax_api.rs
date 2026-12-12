@@ -6,9 +6,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::syntax::SyntaxKind;
-
-pub use crate::syntax::{Edition, Kind, NO_PARENT, NodeId, NodeIndex, Parse, Tree};
+pub use crate::syntax::{
+    Edition, Element, Kind, NO_PARENT, NodeId, NodeIndex, Parse, SyntaxKind, Tree,
+};
 
 /// Kind constants the engine needs, with rust-analyzer's names and values.
 pub mod kinds {

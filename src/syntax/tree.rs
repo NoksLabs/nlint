@@ -257,6 +257,36 @@ impl Tree {
         &self.source[self.range(node)]
     }
 
+    /// The first significant token of `node`: not whitespace, not a plain comment and, unless
+    /// `node` is itself a `DOC_COMMENT`, not a doc comment. Items own the comments and doc
+    /// comments above them (as in rust-analyzer); this is where the item's code starts.
+    /// `None` when the node has only such tokens.
+    pub fn significant_token(&self, node: NodeId) -> Option<u32> {
+        significant_token(self, self.node_tokens(node), self.kind(node))
+    }
+
+    /// The node's range from its first significant token ([`Tree::significant_token`]) to its
+    /// end; [`Tree::range`] when it has none. Diagnostics on a node start here.
+    pub fn significant_range(&self, node: NodeId) -> Range<usize> {
+        let full = self.range(node);
+        match self.significant_token(node) {
+            Some(t) => self.tok_start[t as usize] as usize..full.end,
+            None => full,
+        }
+    }
+
+    /// [`Tree::significant_token`] of every node, as a column next to `node_first_tok`
+    /// (equal to it for nodes without a significant token).
+    pub fn significant_first_tokens(&self) -> Vec<u32> {
+        (0..self.node_count() as u32)
+            .map(|i| {
+                let id = NodeId(i);
+                self.significant_token(id)
+                    .unwrap_or(self.node_first_tok[i as usize])
+            })
+            .collect()
+    }
+
     /// Children of `node`, nodes and tokens interleaved.
     pub fn children(&self, node: NodeId) -> Children<'_> {
         let toks = self.node_tokens(node);
@@ -372,6 +402,21 @@ impl Tree {
         }
         Ok(())
     }
+}
+
+/// The first token in `toks` that is neither trivia nor (outside a `DOC_COMMENT` node) a doc
+/// comment. Shared by the main tree and the overlay, whose nodes index the main tree's tokens.
+pub(crate) fn significant_token(tree: &Tree, toks: Range<u32>, kind: Kind) -> Option<u32> {
+    let skip_docs = kind != SyntaxKind::DOC_COMMENT;
+    toks.into_iter().find(|&t| {
+        let k = tree.token_kind(t);
+        !(k.is_trivia()
+            || (skip_docs
+                && matches!(
+                    k,
+                    SyntaxKind::OUTER_DOC_COMMENT | SyntaxKind::INNER_DOC_COMMENT
+                )))
+    })
 }
 
 impl NodeIndex {

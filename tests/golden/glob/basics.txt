@@ -13,6 +13,11 @@ src/*.rs nested/src/lib.rs
 /main.rs main.rs
 /main.rs src/main.rs
 ./src/lib.rs src/lib.rs
+# A leading ./ anchors like a leading /.
+./skipme.rs skipme.rs
+./skipme.rs src/sub/skipme.rs
+./target/ target/
+./target/ crates/a/target/
 # ? matches one character, never /.
 ?.rs a.rs
 ?.rs ab.rs

@@ -121,14 +121,14 @@ fn render(head: &str, source: &str, edition: Edition) -> String {
     };
     let matches = rule.find_all(&doc, &index);
     for m in &matches {
-        let r = doc.range(m.node);
+        let r = doc.significant_range(m.node);
         out.push_str(&format!(
             "{}-{} {} {} `{}`\n",
             at(r.start),
             at(r.end),
             doc.origin_label(m.node),
             doc.kind(m.node).name(),
-            one_line(doc.text(m.node))
+            one_line(&source[r.clone()])
         ));
         for (name, cap) in &m.captures {
             out.push_str(&format!(

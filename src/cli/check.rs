@@ -1,6 +1,8 @@
 //! `nlint check [paths] [--fix] [--format text|json] [--config nlint.json]` and `nlint fix`.
 //!
-//! The config is `--config`, else `nlint.json` in the current directory, else the defaults.
+//! The config is `--config`, else the nearest `nlint.json` in the current directory or one of
+//! its ancestors (the search stops at a directory that holds `.git`), else the defaults. Globs
+//! in the config are relative to the config's directory.
 //! Directories are walked in sorted order for `*.rs` files, skipping `ignore` globs and
 //! [`config::DEFAULT_IGNORE`]; explicitly named files are linted unless ignored.
 //!
@@ -80,8 +82,9 @@ pub fn parse_args(args: &[String], fix: bool) -> Result<Options, String> {
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
+        // `--flag=value` and `-f=value`; a lone `-` is a path.
         let (flag, inline) = match a.split_once('=') {
-            Some((f, v)) if f.starts_with("--") => (f, Some(v.to_string())),
+            Some((f, v)) if f.starts_with('-') && f != "-" => (f, Some(v.to_string())),
             _ => (a.as_str(), None),
         };
         let mut value = |name: &str| {
@@ -90,6 +93,9 @@ pub fn parse_args(args: &[String], fix: bool) -> Result<Options, String> {
                 .or_else(|| it.next().cloned())
                 .ok_or_else(|| format!("`{name}` needs a value"))
         };
+        if inline.is_some() && matches!(flag, "--fix" | "--require-types" | "--") {
+            return Err(format!("`{flag}` takes no value"));
+        }
         match flag {
             "--fix" => o.fix = true,
             "--format" | "-f" => {
@@ -140,9 +146,22 @@ pub fn main(args: &[String], fix: bool) -> u8 {
     let mut out = String::new();
     let mut err = String::new();
     let code = run(&opts, &cwd, &mut out, &mut err);
-    print!("{out}");
-    eprint!("{err}");
+    let mut code = code;
+    // A reader that stops early (`nlint check | head`) ends the output quietly; the exit code
+    // stays the lint result.
+    if let Err(e) = write_all(&mut std::io::stdout().lock(), &out)
+        && e.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        err.push_str(&format!("nlint: cannot write the report: {e}\n"));
+        code = 2;
+    }
+    let _ = write_all(&mut std::io::stderr().lock(), &err);
     code
+}
+
+fn write_all(w: &mut impl std::io::Write, text: &str) -> std::io::Result<()> {
+    w.write_all(text.as_bytes())?;
+    w.flush()
 }
 
 /// Runs a check in `cwd`, writing the report to `out` and errors to `err`.
@@ -173,13 +192,7 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
         }
     };
     let (registry, mut plugin_host) = (loaded.registry, loaded.plugins);
-    let mut types = match types_session(opts, &config, &base, cwd) {
-        Ok(t) => t,
-        Err(e) => {
-            err.push_str(&format!("nlint: {e}\n"));
-            return 2;
-        }
-    };
+    let mut types = types_session(opts, &config, &base, cwd);
     let mut io_error = false;
 
     let mut files = Vec::new();
@@ -193,7 +206,9 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
                 }
             }
             Ok(_) => {
-                if !config.is_ignored(&rel, false) {
+                if full.extension().is_none_or(|e| e != "rs") {
+                    err.push_str(&format!("nlint: note: {p}: not a .rs file, skipped\n"));
+                } else if !config.is_ignored(&rel, false) {
                     files.push(full);
                 }
             }
@@ -205,6 +220,26 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
     }
     files.sort();
     files.dedup();
+    // The same file named twice (`src/a.rs`, `./src/../src/a.rs`) is linted once, under its
+    // shortest spelling.
+    let mut by_file: std::collections::HashMap<PathBuf, usize> = std::collections::HashMap::new();
+    let mut keep = vec![true; files.len()];
+    for i in 0..files.len() {
+        let key = fs::canonicalize(&files[i]).unwrap_or_else(|_| files[i].clone());
+        match by_file.get(&key).copied() {
+            None => {
+                by_file.insert(key, i);
+            }
+            Some(j) => {
+                let shorter = files[i].as_os_str().len() < files[j].as_os_str().len();
+                let (drop, kept) = if shorter { (j, i) } else { (i, j) };
+                keep[drop] = false;
+                by_file.insert(key, kept);
+            }
+        }
+    }
+    let mut keep = keep.into_iter();
+    files.retain(|_| keep.next().unwrap_or(true));
 
     // (displayed path, final source, diagnostics)
     let mut results: Vec<(String, String, Vec<Reported>)> = Vec::new();
@@ -294,40 +329,27 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
     }
 }
 
-/// The type session for this run: `--types`, else `types` in the config, else none.
-fn types_session(
-    opts: &Options,
-    config: &Config,
-    base: &Path,
-    cwd: &Path,
-) -> Result<plugins::Types, String> {
-    let from_config = match &config.types {
-        None => None,
-        Some(v) => Some(v.as_str().and_then(TypesMode::parse).ok_or_else(|| {
-            format!(
-                "{}: `types`: expected \"rust-analyzer\" or \"none\"",
-                config
-                    .path
-                    .as_deref()
-                    .map_or(config::FILE_NAME.to_string(), |p| display(p, cwd))
-            )
-        })?),
-    };
+/// The type session for this run: `--types`, else `types` in the config (already checked by
+/// `config::parse`), else none.
+fn types_session(opts: &Options, config: &Config, base: &Path, cwd: &Path) -> plugins::Types {
+    let from_config = config
+        .types
+        .as_ref()
+        .and_then(|v| v.as_str())
+        .and_then(TypesMode::parse);
     let mode = opts.types.or(from_config).unwrap_or(TypesMode::None);
     if mode == TypesMode::None {
-        return Ok(plugins::Types::off(
+        return plugins::Types::off(
             "types are off (set \"types\": \"rust-analyzer\" in nlint.json or pass \
              --types rust-analyzer)",
-        ));
+        );
     }
     let root = workspace_root(base);
     let ra = crate::types::Options {
         binary: opts.rust_analyzer.as_ref().map(|p| cwd.join(p)),
         ..crate::types::Options::default()
     };
-    Ok(plugins::Types::lazy(move || {
-        Box::new(crate::types::RustAnalyzer::start(&root, &ra))
-    }))
+    plugins::Types::lazy(move || Box::new(crate::types::RustAnalyzer::start(&root, &ra)))
 }
 
 /// The nearest directory at or above `base` whose `Cargo.toml` declares `[workspace]`, else
@@ -349,13 +371,10 @@ fn workspace_root(base: &Path) -> PathBuf {
 fn find_config(opts: &Options, cwd: &Path) -> Result<(Config, PathBuf), String> {
     let path = match &opts.config {
         Some(p) => cwd.join(p),
-        None => {
-            let p = cwd.join(config::FILE_NAME);
-            if !p.is_file() {
-                return Ok((Config::default(), cwd.to_path_buf()));
-            }
-            p
-        }
+        None => match discover_config(cwd) {
+            Some(p) => p,
+            None => return Ok((Config::default(), cwd.to_path_buf())),
+        },
     };
     let config = config::load(&path).map_err(|e| {
         // Show the path as the user would type it.
@@ -367,6 +386,21 @@ fn find_config(opts: &Options, cwd: &Path) -> Result<(Config, PathBuf), String> 
     })?;
     let base = path.parent().map_or(cwd.to_path_buf(), Path::to_path_buf);
     Ok((config, base))
+}
+
+/// The nearest `nlint.json` at or above `cwd`. A directory with `.git` is the last one
+/// searched, so a config outside the repository is never picked up.
+fn discover_config(cwd: &Path) -> Option<PathBuf> {
+    for dir in cwd.ancestors() {
+        let p = dir.join(config::FILE_NAME);
+        if p.is_file() {
+            return Some(p);
+        }
+        if dir.join(".git").exists() {
+            break;
+        }
+    }
+    None
 }
 
 fn walk(

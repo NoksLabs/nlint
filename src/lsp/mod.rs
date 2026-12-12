@@ -18,28 +18,6 @@ use crate::json::{self, Value};
 /// Messages larger than this are rejected as corrupt.
 const MAX_MESSAGE: usize = 512 * 1024 * 1024;
 
-/// Reads and writes `Content-Length: N\r\n\r\n<body>` messages.
-pub struct Framing<R, W> {
-    pub reader: R,
-    pub writer: W,
-}
-
-impl<R: BufRead, W: Write> Framing<R, W> {
-    pub fn new(reader: R, writer: W) -> Self {
-        Framing { reader, writer }
-    }
-
-    /// Reads one message body. `Ok(None)` at end of stream.
-    pub fn read(&mut self) -> io::Result<Option<Vec<u8>>> {
-        read_message(&mut self.reader)
-    }
-
-    /// Writes one message body with its header and flushes.
-    pub fn write(&mut self, body: &[u8]) -> io::Result<()> {
-        write_message(&mut self.writer, body)
-    }
-}
-
 /// Reads one framed message body. `Ok(None)` on a clean end of stream before a header.
 ///
 /// Header names are case-insensitive, lines may end in `\r\n` or `\n`, and headers other

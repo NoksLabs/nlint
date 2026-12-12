@@ -1,0 +1,5 @@
+$ nlint check
+src/lib.rs:7:1: error[local/empty-fn]: `b` is empty
+src/lib.rs:17:1: warning[nlint/dbg-macro]: `dbg!` left in the code
+2 problems (1 error, 1 warning)
+exit: 1

@@ -1,0 +1,8 @@
+{
+  // "nlint/nope" in a comment, and in a pattern message, must not move the report.
+  "patterns": [{ "id": "local/x", "pattern": "$X.unwrap()", "message": "\"nlint/nope\"" }],
+  "overrides": [{ "files": ["tests/**"], "rules": { "nlint/nope": "warn" } }],
+  "rules": { "nlint/nope": "error", "nlint/unimplemented-macro": "warn" }
+}
+---
+src/lib.rs

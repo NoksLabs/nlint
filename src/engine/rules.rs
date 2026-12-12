@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use super::syntax_api::{Kind, NodeId, Tree, kinds};
+use super::syntax_api::{Element, Kind, NodeId, SyntaxKind, Tree, kinds};
 use super::{Diagnostic, Fix, FixKind, Needs, RuleMeta, Severity, Span};
 use crate::pattern::PatternRule;
 
@@ -35,6 +35,7 @@ pub struct Rule {
 pub const UNUSED_DIRECTIVE: &str = "unused-directive";
 pub const UNKNOWN_RULE: &str = "unknown-rule";
 pub const DEPRECATED_RULE: &str = "deprecated-rule";
+pub const PARSE_ERROR: &str = "parse-error";
 
 #[derive(Clone, Debug, Default)]
 pub struct Registry {
@@ -64,6 +65,12 @@ impl Registry {
         r.rules.push(builtin(
             DEPRECATED_RULE,
             "A deprecated rule name in a directive or in `nlint.json`.",
+            FixKind::None,
+        ));
+        r.rules.push(builtin(
+            PARSE_ERROR,
+            "A file that does not parse. Rules run on the recovered tree and may miss findings; \
+             reported once per file, at the first error.",
             FixKind::None,
         ));
         r.rules.push(Rule {
@@ -176,21 +183,13 @@ impl Ctx<'_> {
         Span { start, end }
     }
 
+    /// The node from its first significant token (after the comments and doc comments an
+    /// item owns, see [`Tree::significant_range`]) to its end.
     pub fn node_span(&self, node: NodeId) -> Span {
-        let i = node.0 as usize;
-        let (first, last) = (self.tree.node_first_tok[i], self.tree.node_last_tok[i]);
-        if self.tree.tok_start.is_empty() || first > last {
-            let at = self
-                .tree
-                .tok_start
-                .get(first as usize)
-                .copied()
-                .unwrap_or(0);
-            return Span { start: at, end: at };
-        }
+        let r = self.tree.significant_range(node);
         Span {
-            start: self.token_span(first).start,
-            end: self.token_span(last).end,
+            start: r.start as u32,
+            end: r.end as u32,
         }
     }
 
@@ -257,46 +256,118 @@ fn unwrap_used(ctx: &Ctx<'_>, node: NodeId, out: &mut Vec<Diagnostic>) {
     );
 }
 
-/// `dbg!(..)`. With one argument, suggests replacing the call with the argument.
+/// `dbg!(..)`. With one argument, suggests replacing the call with the argument, in
+/// parentheses when it is not a simple expression and the call is an operand
+/// (`dbg!(a + b) * 2` becomes `(a + b) * 2`).
 fn dbg_macro(ctx: &Ctx<'_>, node: NodeId, out: &mut Vec<Diagnostic>) {
     if ctx.macro_name(node) != Some("dbg") {
         return;
     }
     let span = ctx.node_span(node);
     let mut d = ctx.diagnostic(span, "`dbg!` left in the code".to_string());
-    if let Some(tt) = ctx.child_of_kind(node, kinds::TOKEN_TREE) {
-        let text = ctx.text(ctx.node_span(tt));
-        let inner = text
-            .strip_prefix('(')
-            .and_then(|t| t.strip_suffix(')'))
-            .map(str::trim);
-        if let Some(inner) = inner.map(|i| i.strip_suffix(',').unwrap_or(i).trim_end())
-            && !inner.is_empty()
-            && !has_top_level_comma(inner)
-        {
-            d.suggestions.push(Fix {
-                message: format!("replace with `{inner}`"),
-                edits: vec![super::Edit {
-                    span,
-                    text: inner.to_string(),
-                }],
-            });
-        }
+    if let Some(tt) = ctx.child_of_kind(node, kinds::TOKEN_TREE)
+        && let Some(arg) = single_arg(ctx.tree, tt)
+    {
+        let tree = ctx.tree;
+        let start = match arg[0] {
+            Element::Token(t) => tree.token_range(t).start,
+            Element::Node(n) => tree.range(n).start,
+        };
+        let end = match arg[arg.len() - 1] {
+            Element::Token(t) => tree.token_range(t).end,
+            Element::Node(n) => tree.range(n).end,
+        };
+        let inner = &tree.source[start..end];
+        let text = if !is_simple(tree, &arg) && is_operand(ctx, node) {
+            format!("({inner})")
+        } else {
+            inner.to_string()
+        };
+        d.suggestions.push(Fix {
+            message: format!("replace with `{text}`"),
+            edits: vec![super::Edit { span, text }],
+        });
     }
     out.push(d);
 }
 
-fn has_top_level_comma(s: &str) -> bool {
-    let mut depth = 0i32;
-    for c in s.chars() {
-        match c {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth -= 1,
-            ',' if depth == 0 => return true,
-            _ => {}
-        }
+/// The elements of the only argument of a macro's token tree (delimiters, trivia and a
+/// trailing comma left out), or `None` without arguments or with more than one. Commas inside
+/// string literals and nested delimiters are not separators: they are not direct tokens.
+fn single_arg(tree: &Tree, tt: NodeId) -> Option<Vec<Element>> {
+    let mut els: Vec<Element> = tree
+        .children(tt)
+        .filter(|e| !matches!(e, Element::Token(t) if tree.token_kind(*t).is_trivia()))
+        .collect();
+    // The opening and closing delimiter.
+    if els.len() < 2 {
+        return None;
     }
-    false
+    els.remove(0);
+    els.pop();
+    let is_comma =
+        |e: &Element| matches!(e, Element::Token(t) if tree.token_kind(*t) == SyntaxKind::COMMA);
+    if els.last().is_some_and(is_comma) {
+        els.pop();
+    }
+    (!els.is_empty() && !els.iter().any(is_comma)).then_some(els)
+}
+
+/// A path, literal, field access, call, index, macro call or `?` chain: safe as an operand
+/// without parentheses.
+fn is_simple(tree: &Tree, arg: &[Element]) -> bool {
+    arg.iter().enumerate().all(|(i, e)| match *e {
+        // `f(..)`, `a[..]`, `m!(..)`: a group right after a name or another group.
+        Element::Node(_) => i > 0,
+        Element::Token(t) => {
+            let k = tree.token_kind(t);
+            k.is_literal()
+                || matches!(
+                    k,
+                    SyntaxKind::IDENT
+                        | SyntaxKind::SELF_KW
+                        | SyntaxKind::SELF_TYPE_KW
+                        | SyntaxKind::SUPER_KW
+                        | SyntaxKind::CRATE_KW
+                        | SyntaxKind::TRUE_KW
+                        | SyntaxKind::FALSE_KW
+                        | SyntaxKind::DOT
+                        | SyntaxKind::COLON
+                        | SyntaxKind::QUESTION
+                )
+                || (k == SyntaxKind::BANG
+                    && i > 0
+                    && matches!(arg.get(i + 1), Some(Element::Node(_))))
+        }
+    })
+}
+
+/// Whether the macro call is an operand of an operator, method call, field access, cast,
+/// index or `?`, where an expression without parentheses could bind differently.
+fn is_operand(ctx: &Ctx<'_>, call: NodeId) -> bool {
+    let tree = ctx.tree;
+    let Some(expr) = tree.parent(call) else {
+        return false;
+    };
+    if tree.syntax_kind(expr) != SyntaxKind::MACRO_EXPR {
+        return false;
+    }
+    tree.parent(expr).is_some_and(|p| {
+        matches!(
+            tree.syntax_kind(p),
+            SyntaxKind::BIN_EXPR
+                | SyntaxKind::PREFIX_EXPR
+                | SyntaxKind::REF_EXPR
+                | SyntaxKind::METHOD_CALL_EXPR
+                | SyntaxKind::FIELD_EXPR
+                | SyntaxKind::CAST_EXPR
+                | SyntaxKind::INDEX_EXPR
+                | SyntaxKind::TRY_EXPR
+                | SyntaxKind::AWAIT_EXPR
+                | SyntaxKind::CALL_EXPR
+                | SyntaxKind::RANGE_EXPR
+        )
+    })
 }
 
 /// `todo!(..)` and `unimplemented!(..)`.

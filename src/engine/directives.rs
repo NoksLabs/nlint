@@ -17,6 +17,8 @@
 //! Parsing follows oxc's `crates/oxc_linter/src/disable_directives.rs` (`match_directive`,
 //! `collect_rule_names`, `compute_comment_fix_span`), adapted to Rust comments.
 
+use std::collections::BTreeSet;
+
 use super::rules::{DEPRECATED_RULE, Registry, UNKNOWN_RULE, UNUSED_DIRECTIVE};
 use super::{Diagnostic, Edit, Fix, LineIndex, Severity, Span};
 
@@ -143,11 +145,15 @@ pub type Reported = (Diagnostic, Severity);
 
 /// Drops the diagnostics that `directives` suppress and adds the built-in reports
 /// (`unused-directive`, `unknown-rule`, `deprecated-rule`) whose severity is not `Off`.
+///
+/// A disabling directive is not reported as unused for a rule in `not_run` (an enabled rule
+/// that did not run on this file), nor, when `not_run` is not empty, one without rule names.
 pub fn apply(
     source: &str,
     lines: &LineIndex,
     directives: &mut [Directive],
     diagnostics: Vec<Reported>,
+    not_run: &BTreeSet<String>,
     registry: &Registry,
     severity_of: &dyn Fn(&str) -> Severity,
 ) -> Vec<Reported> {
@@ -254,7 +260,7 @@ pub fn apply(
             "suppressed nothing"
         };
         if d.rules.is_empty() {
-            if !d.used {
+            if !d.used && (not_run.is_empty() || d.kind == DirectiveKind::Enable) {
                 kept.push((unused_whole(source, d, verb), unused_sev));
             }
             continue;
@@ -262,7 +268,10 @@ pub fn apply(
         let unused: Vec<usize> = checked
             .iter()
             .copied()
-            .filter(|&i| !d.rules[i].used)
+            .filter(|&i| {
+                !d.rules[i].used
+                    && (d.kind == DirectiveKind::Enable || !not_run.contains(&d.rules[i].name))
+            })
             .collect();
         if unused.is_empty() {
             continue;
@@ -371,7 +380,13 @@ fn unused_whole(source: &str, d: &Directive, verb: &str) -> Diagnostic {
 /// The whole line (with its newline) when the comment is alone on it; the comment plus the
 /// blanks before it when it trails code; otherwise the comment plus the blanks after it.
 fn comment_removal_span(source: &str, comment: Span) -> Span {
-    let (start, end) = (comment.start as usize, comment.end as usize);
+    let start = comment.start as usize;
+    // A line comment token ends before `\n` but includes the `\r` of a CRLF line ending, which
+    // must stay with the line.
+    let end = match source[..comment.end as usize].strip_suffix('\r') {
+        Some(s) => s.len(),
+        None => comment.end as usize,
+    };
     let line_start = source[..start].rfind('\n').map_or(0, |i| i + 1);
     let line_end = source[end..]
         .find('\n')
@@ -388,7 +403,7 @@ fn comment_removal_span(source: &str, comment: Span) -> Span {
         let ws = before.len() - before.trim_end().len();
         return Span {
             start: (start - ws) as u32,
-            end: comment.end,
+            end: end as u32,
         };
     }
     // Code follows on the same line: also take the blanks after the comment.
