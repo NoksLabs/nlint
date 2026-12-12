@@ -1,0 +1,15 @@
+{
+  "a": 1,
+  "b": [
+    true,
+    false,
+    null
+  ],
+  "c": {
+    "d": "e"
+  },
+  "empty_a": [],
+  "empty_o": {}
+}
+compact: {"a":1,"b":[true,false,null],"c":{"d":"e"},"empty_a":[],"empty_o":{}}
+kinds: object integer array boolean boolean null object string array object

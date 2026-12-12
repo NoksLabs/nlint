@@ -33,6 +33,14 @@ jobs:
         run: cargo build --locked
       - name: No dependencies
         run: bash scripts/check-no-deps.sh
+      - name: Golden tests (json)
+        run: cargo run --locked --quiet -- dev json --golden tests/golden/json
+      - name: Golden tests (types, no rust-analyzer)
+        run: |
+          NLINT_RUST_ANALYZER=/nonexistent cargo run --locked --quiet -- \
+            dev types tests/golden/types/unavailable.rs 37 38 --implements ::core::clone::Clone --locations \
+            > target/types-unavailable.out
+          diff -u tests/golden/types/unavailable.out target/types-unavailable.out
       - name: Golden tests (glob, config, directives, check)
         run: |
           cargo run --locked --quiet -- dev glob --golden tests/golden/glob

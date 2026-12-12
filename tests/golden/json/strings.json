@@ -1,0 +1,1 @@
+["quote \" backslash \\ slash \/", "\b\f\n\r\t", "\u0000\u001f\u007f", "\u00e9 \u4e2d", "pair \ud83d\ude00", "lone high \ud800 end", "lone low \udc00 end", "high then high \ud800\ud800", "raw ü 😀"]
