@@ -114,11 +114,22 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install the pinned toolchain (rust-toolchain.toml) and rust-analyzer
+      # The goldens run in temporary copies outside the repository, where rust-toolchain.toml does
+      # not apply and rustup picks its default toolchain. So the pinned toolchain gets
+      # rust-analyzer and rust-src (for std types) and becomes the default.
+      - name: Install the pinned toolchain (rust-toolchain.toml), rust-analyzer and rust-src
         run: |
           rustup toolchain install
-          rustup component add rust-analyzer
+          toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup component add --toolchain "$toolchain" rust-analyzer rust-src
+          rustup default "$toolchain"
+      - name: rust-analyzer version (in the repository and outside it)
+        run: |
           rust-analyzer --version
+          rustup which rust-analyzer
+          cd "$RUNNER_TEMP"
+          rust-analyzer --version
+          rustup which rust-analyzer
       - name: Install Node (minimum for plugins)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

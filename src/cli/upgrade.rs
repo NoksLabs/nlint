@@ -170,10 +170,7 @@ fn private_temp_dir() -> Result<PathBuf, String> {
             h.write_u128(t.as_nanos());
         }
         let dir = parent.join(format!("nlint-upgrade-{:016x}", h.finish()));
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        match builder.create(&dir) {
+        match private_dir_builder().create(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
             Err(e) => return Err(format!("cannot create {}: {e}", dir.display())),
@@ -184,6 +181,21 @@ fn private_temp_dir() -> Result<PathBuf, String> {
         parent.display(),
         last.map_or_else(String::new, |e| e.to_string())
     ))
+}
+
+/// A `DirBuilder` that creates directories only their owner can enter (mode 0700 on Unix).
+#[cfg(unix)]
+fn private_dir_builder() -> fs::DirBuilder {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut builder = fs::DirBuilder::new();
+    builder.mode(0o700);
+    builder
+}
+
+/// On Windows the user's temp directory is already private to the user.
+#[cfg(not(unix))]
+fn private_dir_builder() -> fs::DirBuilder {
+    fs::DirBuilder::new()
 }
 
 fn with_hint(source: &Source, e: String) -> String {
