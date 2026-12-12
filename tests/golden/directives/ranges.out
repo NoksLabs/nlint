@@ -1,0 +1,35 @@
+directives:
+  1:1 nlint-disable [nlint/dbg-macro@1:18, nlint/todo-macro@1:35]
+  3:1 nlint-enable [nlint/dbg-macro@3:17]
+  5:1 nlint-enable
+  7:1 nlint-disable
+  9:1 nlint-enable [nlint/unwrap-used@9:17]
+  11:1 nlint-enable
+  12:1 nlint-enable
+  13:1 nlint-disable [nlint/todo-macro@13:18]
+report:
+input.rs:4:10: warning[nlint/dbg-macro]: hit
+input.rs:6:10: warning[nlint/todo-macro]: hit
+input.rs:9:1: warning[unused-directive]: unused `nlint-enable` comment: it re-enabled nothing
+  fix: remove the comment
+input.rs:12:1: warning[unused-directive]: unused `nlint-enable` comment: it re-enabled nothing
+  fix: remove the comment
+input.rs:13:1: warning[unused-directive]: unused `nlint-disable` comment: it suppressed nothing
+  fix: remove the comment
+5 problems (0 errors, 5 warnings), 3 fixable with --fix
+fixed (3 fixes):
+// nlint-disable nlint/dbg-macro, nlint/todo-macro
+fn a() { HIT(nlint/dbg-macro); }
+// nlint-enable nlint/dbg-macro
+fn b() { HIT(nlint/dbg-macro); HIT(nlint/todo-macro); }
+// nlint-enable
+fn c() { HIT(nlint/todo-macro); }
+// nlint-disable
+fn d() { HIT(nlint/unwrap-used); }
+fn e() { HIT(nlint/unwrap-used); }
+// nlint-enable
+fn f() {}
+report after fix:
+input.rs:4:10: warning[nlint/dbg-macro]: hit
+input.rs:6:10: warning[nlint/todo-macro]: hit
+2 problems (0 errors, 2 warnings)

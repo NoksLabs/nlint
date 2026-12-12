@@ -1,0 +1,14 @@
+yes **/*.rs src/a/b/c.rs
+yes **/*.rs c.rs
+yes src/**/*.rs src/c.rs
+yes src/**/*.rs src/a/b/c.rs
+no  src/**/*.rs other/c.rs
+yes src/** src/a/b.rs
+no  src/** src/
+no  src/** src
+yes a/**/b a/b
+yes a/**/b a/x/y/b
+no  a/**/b a/x/y/bc
+yes a/**/**/b a/x/b
+yes a**b/c.rs axyb/c.rs
+no  a**b/c.rs ax/yb/c.rs

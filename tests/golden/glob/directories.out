@@ -1,0 +1,12 @@
+yes target/ target/
+no  target/ target
+yes target/ target/debug/main.rs
+yes target/ crates/x/target/debug/main.rs
+no  /target/ crates/x/target/debug/main.rs
+yes generated generated/a.rs
+yes generated generated/
+yes generated src/generated/deep/a.rs
+yes src/gen src/gen/x.rs
+no  src/gen src/generator.rs
+yes *.pb.rs src/api.pb.rs
+no  *.pb.rs src/api.rs

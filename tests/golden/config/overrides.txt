@@ -1,0 +1,27 @@
+{
+  // JSONC: comments and trailing commas are allowed.
+  "$schema": "./nlint.schema.json",
+  "plugins": ["./plugins/local.ts"],
+  "types": { "rustAnalyzer": "auto" },
+  "rules": {
+    "nlint/unwrap-used": "error",
+    "nlint/dbg-macro": ["error", { "allowInTests": true }],
+    "unused-directive": "error",
+  },
+  "overrides": [
+    { "files": ["tests/**", "**/benches/*.rs"], "rules": { "nlint/unwrap-used": "off" } },
+    { "files": "tests/ui/**", "rules": { "nlint/unwrap-used": "warn", "nlint/todo-macro": "off" } },
+  ],
+  "ignore": ["generated/", "*.pb.rs", "/vendor"],
+}
+---
+src/main.rs
+tests/it.rs
+tests/ui/case.rs
+crates/a/benches/b.rs
+crates/a/benches/deep/b.rs
+generated/out.rs
+src/generated/out.rs
+src/api.pb.rs
+vendor/x/lib.rs
+crates/vendor/lib.rs

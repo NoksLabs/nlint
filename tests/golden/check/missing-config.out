@@ -1,0 +1,3 @@
+$ nlint check --config nope.json
+stderr: nlint: nope.json: no such file or directory
+exit: 2

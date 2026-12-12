@@ -1,0 +1,22 @@
+$ nlint fix
+src/main.rs:3:15: error[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+src/main.rs:4:13: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `a + 1`
+src/main.rs:9:9: warning[nlint/todo-macro]: `todo!` panics when reached; finish the code
+src/main.rs:11:5: warning[nlint/todo-macro]: `unimplemented!` panics when reached; finish the code
+4 problems (1 error, 3 warnings)
+fixed 1 problem
+exit: 1
+=== src/main.rs after fix
+fn main() {
+    let v: Option<i32> = Some(1);
+    let a = v.unwrap();
+    let b = dbg!(a + 1);
+    // nlint-disable-next-line nlint/dbg-macro -- kept on purpose
+    let c = dbg!(b);
+    let d = c;
+    if d > 3 {
+        todo!("later")
+    }
+    unimplemented!()
+}

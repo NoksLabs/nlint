@@ -1,0 +1,3 @@
+$ nlint check
+stderr: nlint: nlint.json: `rules.nlint/dbg-macro`: expected "off", "warn", "error" or [severity, options]
+exit: 2

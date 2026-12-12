@@ -1,0 +1,3 @@
+{ "rules": { "unknown-rule": "off", "deprecated-rule": "off", "nlint/nope": "error", "nlint/unimplemented-macro": "warn" } }
+---
+src/lib.rs

@@ -1,0 +1,27 @@
+directives:
+  2:5 nlint-disable-next-line [nlint/dbg-macro@2:32] -- debugging a flaky test
+  4:5 nlint-disable-next-line
+  6:5 nlint-disable-next-line [nlint/todo-macro@6:32]
+  8:5 nlint-disable-next-line [nlint/dbg-macro@8:32]
+report:
+input.rs:6:5: warning[unused-directive]: unused `nlint-disable-next-line` comment: it suppressed nothing
+  fix: remove the comment
+input.rs:7:13: warning[nlint/dbg-macro]: hit
+input.rs:8:5: warning[unused-directive]: unused `nlint-disable-next-line` comment: it suppressed nothing
+  fix: remove the comment
+input.rs:10:13: warning[nlint/dbg-macro]: hit
+4 problems (0 errors, 4 warnings), 2 fixable with --fix
+fixed (2 fixes):
+fn main() {
+    // nlint-disable-next-line nlint/dbg-macro -- debugging a flaky test
+    let a = HIT(nlint/dbg-macro);
+    // nlint-disable-next-line
+    let b = HIT(nlint/todo-macro) + HIT(nlint/dbg-macro);
+    let c = HIT(nlint/dbg-macro);
+
+    let d = HIT(nlint/dbg-macro);
+}
+report after fix:
+input.rs:6:13: warning[nlint/dbg-macro]: hit
+input.rs:8:13: warning[nlint/dbg-macro]: hit
+2 problems (0 errors, 2 warnings)

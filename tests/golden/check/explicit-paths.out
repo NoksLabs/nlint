@@ -1,0 +1,6 @@
+$ nlint check src/b.rs missing.rs --config=custom.json
+src/b.rs:1:1: error[unused-directive]: unused `nlint-disable` comment: it suppressed nothing
+  fix: remove the comment
+1 problem (1 error, 0 warnings), 1 fixable with --fix
+stderr: nlint: missing.rs: no such file or directory
+exit: 2

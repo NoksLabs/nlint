@@ -33,3 +33,9 @@ jobs:
         run: cargo build --locked
       - name: No dependencies
         run: bash scripts/check-no-deps.sh
+      - name: Golden tests (glob, config, directives, check)
+        run: |
+          cargo run --locked --quiet -- dev glob --golden tests/golden/glob
+          cargo run --locked --quiet -- dev config --golden tests/golden/config
+          cargo run --locked --quiet -- dev directives --golden tests/golden/directives
+          cargo run --locked --quiet -- dev check --golden tests/golden/check

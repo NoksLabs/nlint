@@ -1,0 +1,5 @@
+{
+  "rules": { "unused-directive": "error", "nlint/no-such-rule": "warn" },
+  "overrides": [{ "files": "src/nested/**", "rules": { "unused-directive": "warn" } }],
+  "ignore": ["generated/"]
+}

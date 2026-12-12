@@ -1,0 +1,10 @@
+$ nlint check
+src/main.rs:3:15: error[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+src/main.rs:4:13: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `a + 1`
+src/main.rs:7:5: warning[unused-directive]: unused `nlint-disable-next-line` comment: it suppressed nothing
+  fix: remove the comment
+src/main.rs:10:9: warning[nlint/todo-macro]: `todo!` panics when reached; finish the code
+src/main.rs:12:5: warning[nlint/todo-macro]: `unimplemented!` panics when reached; finish the code
+5 problems (1 error, 4 warnings), 1 fixable with --fix
+exit: 1

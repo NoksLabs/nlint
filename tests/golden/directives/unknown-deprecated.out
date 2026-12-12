@@ -1,0 +1,10 @@
+directives:
+  2:5 nlint-disable-next-line [nlint/dbg-macr@2:32, nlint/dbg-macro@2:48]
+  4:5 nlint-disable-next-line [nlint/unimplemented-macro@4:32]
+  6:5 nlint-disable-next-line [made-up@6:32] -- only unknown names: not reported as unused
+report:
+input.rs:2:32: warning[unknown-rule]: unknown rule `nlint/dbg-macr`
+input.rs:4:32: warning[deprecated-rule]: rule `nlint/unimplemented-macro` is deprecated; use `nlint/todo-macro`
+input.rs:5:13: warning[nlint/todo-macro]: hit
+input.rs:6:32: warning[unknown-rule]: unknown rule `made-up`
+4 problems (0 errors, 4 warnings)

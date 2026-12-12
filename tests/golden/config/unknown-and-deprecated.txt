@@ -1,0 +1,12 @@
+{
+  "overrides": [
+    { "files": "tests/**", "rules": { "nlint/unwrap-usd": "off", "nlint/unimplemented-macro": "warn" } }
+  ],
+  "rules": {
+    "unknown-rule": "error",
+    "nlint/unimplemented-macro": "error",
+    "nlint/no-such-rule": "warn"
+  }
+}
+---
+tests/a.rs
