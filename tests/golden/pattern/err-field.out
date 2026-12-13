@@ -1,1 +1,1 @@
-error: `rule.inside.field`: `field` is not supported yet (nlint's syntax tree has no field names); use `kind` or a more specific `pattern`
+error: `rule.inside.field`: `field` is not supported: nlint's syntax tree has no field names. Narrow the relation with `kind` and a `stopBy` rule, or write the rule in TypeScript
