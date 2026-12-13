@@ -12,32 +12,43 @@ API: `src/flow/mod.rs`. Try a snippet with `nlint dev flow <file>`; goldens are 
 ## Normalisation by kind
 
 Each `Step` has a `kind`, a `name` (the last identifier of the callee), the `callee` as written, `args` (the
-arguments other than the input) and a `span` (UTF-8 bytes).
+arguments other than the input), `type_args` (the turbofish of the method or function name, `::<T>`, if any) and
+a `span` (UTF-8 bytes).
 
 | Source | Subject | Steps (kind, name, args) |
 | --- | --- | --- |
 | `x.iter().map(f).collect()` | `x` | `method iter ()`, `method map (f)`, `method collect ()` |
 | `Iterator::map(x.iter(), f).collect()` | `x` | `method iter ()`, `path map (f)`, `method collect ()` |
 | `collect(map(iter(x), f))` | `x` | `call iter ()`, `call map (f)`, `call collect ()` |
-| `<I as Iterator>::map::<B, _>(it, f)` | `it` | `path map (f)` |
+| `<I as Iterator>::map::<B, _>(it, f)` | `it` | `path map (f)`, type args `::<B, _>` |
 | `fetch(p).await?.text()` | `p` | `call fetch ()`, `await`, `try ?`, `method text ()` |
 | `((a.b()).c())` | `a` | `method b ()`, `method c ()` |
+| `Vec::len(&x.clone())` | `x` | `method clone ()`, `path len ()` |
+| `mem::replace(a, b)` | `a` | `call replace (b)` |
 
 - **method**: `x.f(a)`. The receiver is the input.
-- **path**: `T::f(x, a)` and `Trait::f(x, a)`, any callee path with a qualifier (including `<T as Trait>::f` and
-  `Self::f`). The first argument is the input, so it reads like `x.f(a)`.
-- **call**: `f(x, a)` with an unqualified callee. The first argument is the input.
+- **path**: `T::f(x, a)` and `Trait::f(x, a)`, a call through a type or trait: the qualifier's last segment is
+  `Self`, a `<T as Trait>` anchor, a primitive type (`u8::from`, `str::len`) or starts with an upper-case letter
+  (`alloc::vec::Vec::push`, `Vec::<u8>::push`). The first argument is the input, so it reads like `x.f(a)`.
+- **call**: `f(x, a)` with an unqualified callee, or a callee qualified by a module path (`mem::drop(x)`,
+  `crate::util::f(x)`, `self::g(x)`). The first argument is the input. So `drop(x)` and `std::mem::drop(x)` are
+  the same kind, whatever is imported.
 - **try**: `x?`. Name `?`, no args.
 - **await**: `x.await`. Name `await`, no args.
 
-Parentheses are transparent: `(x.a()).b()` is one flow. Chained and nested forms are flattened into one flow.
+Parentheses, `&`, `&mut`, `&raw` and `*` on an input are transparent: `(x.a()).b()`, `Vec::len(&x.clone())` and
+`(*m.lock().unwrap()).pow(2)` are one flow each, and the subject has them removed (`Vec::len(&v)` has subject
+`v`). Chained and nested forms are flattened into one flow.
+
+The turbofish of the method or function name is `type_args`; type arguments of the qualifier belong to the type
+(`Vec::<u8>::len(&v)` has none). `nlint dev flow` shows it as ``types `::<u32>` ``.
 
 ## Finding flows
 
 - `flows(tree)` returns every **maximal** flow of a file in pre-order of the root. Each step node belongs to
   exactly one flow: in `a.b().c()` there is one flow of two steps, never also one for `a.b()`.
-- Flows inside arguments, closures included, and inside a subject's sub-expressions (`&x.clone()` in
-  `Vec::len(&x.clone())`) are flows of their own.
+- Flows inside arguments, closures included, and inside a subject's sub-expressions (`a.pow(2)` in
+  `(-a.pow(2)).abs()`) are flows of their own.
 - `flow_at(tree, node)` returns the maximal flow rooted at `node`, or `None` when `node` is the input of an
   enclosing step. `longest_flow_at(tree, node)` returns the flow ending at `node` even then (Effect's
   `LongestPipingFlowAt`).
@@ -66,7 +77,7 @@ These end a flow; where they hold a value they are the subject.
   calls `(self.f)(x)`.
 - **Macro calls** (`vec![x]`, `format!(..)`). Their arguments are searched only for the macros nlint parses
   (the std list and the macros listed under `macros`), when flows are built over the merged tree.
-- **Field access** (`x.field`), indexing (`x[0]`), prefix operators (`&x`, `*x`, `-x`, `!x`), casts (`x as T`),
+- **Field access** (`x.field`), indexing (`x[0]`), `-x` and `!x` (which compute a new value), casts (`x as T`),
   binary and range expressions, struct and tuple literals, blocks, `if`, `match`, loops, `return`, `break`.
 - **Closures** are arguments, never steps.
 
@@ -74,21 +85,15 @@ These end a flow; where they hold a value they are the subject.
 
 Record new ones here.
 
-- **No types.** `map` is matched by name: `opt.map(f)` on an `Option`, an `Iterator` or a user type is the same
-  step. A typed check (is this `Iterator::map`?) needs the type backend and is out of scope until plugins and
-  types meet flows. A step records no input or output type.
-- **Module paths look like type paths.** `crate::util::f(x, y)` is a `path` step with subject `x`, just like
-  `Vec::push(v, y)`; `drop(x)` is a `call` step and `std::mem::drop(x)` a `path` step.
-- **The first argument is always the input** of a path or free call. Data-last functions and functions whose
-  first argument is not "the value" (`max(a, b)`, `std::mem::replace(dest, src)`) are still decomposed that way.
-- **Upper-case is a heuristic.** A function named in upper case is missed; a lower-case tuple struct is a step.
-- **Macro arguments** are searched only in the merged tree (`Overlay::merged`), which the engine's node rules
-  and the plugin host use; `nlint dev flow` still shows the main tree only. Other macros' arguments are token
-  trees and hold no flows.
-- **Prefix operators break a flow.** In `Vec::len(&x.clone())` the subject is `&x.clone()` and `x.clone()` is a
-  separate flow; `&`, `&mut` and `*` are not looked through.
-- A step does not record turbofish type arguments separately; they are part of `callee` (and of the method
-  step's span).
-- Flows are built per rule call: a file with several flow rules builds them several times. The engine could
-  build them once per file when any enabled rule has `needs.flows`.
-- No rewriter: there are no helpers to replace or collapse steps for fixes yet.
+- **Types.** The Rust model has none; native flow rules are syntax-only. Typed flow rules are plugin rules
+  (`docs/plugins.md`, "Typed flows").
+- **`path` or `call` is decided by naming convention.** A lower-case type alias used as a qualifier reads as a
+  module.
+- **The first argument is the input** of every path and free call, including `T::new(a, b)` and `max(a, b)`.
+  Rules about method chains should match `kind == Method`, or stop at the first step of another kind.
+- **Upper-case is a heuristic.** FFI functions named in CamelCase (`CloseHandle(h)`) are read as constructors; a
+  lower-case tuple struct is a step.
+- **`nlint dev flow` uses the std macro list.** Macros from `macros.exprArgs` are seen by rules only.
+- **`-` and `!` end a flow.**
+- **Flows are built per rule call.** Cache them per file when a second native flow rule exists.
+- **Fixes:** `fixer.replaceSteps` in the plugin API; no native rewriter.

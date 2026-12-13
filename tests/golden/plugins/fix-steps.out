@@ -1,0 +1,23 @@
+rules:
+  steps/map-or group=plugin fixable=fix types=false default=off
+  steps/no-clone group=plugin fixable=fix types=false default=off
+  steps/bad-range group=plugin fixable=fix types=false default=off
+report:
+src/lib.rs:12:13: error[plugin-error]: rule `steps/bad-range` threw: RangeError: replaceSteps: steps 5..6 are out of range for a flow of 1 steps (steps.ts:50:87)
+1 problem (1 error, 0 warnings)
+fixed 9 problems
+=== src/lib.rs after fix
+pub fn map_or(opt: Option<u8>, other: Option<u8>, x: u8, v: Vec<u8>, f: F, p: P) {
+    let _ = opt.map_or(0, f);
+    let _ = opt.map_or(0, f);
+    let _ = opt.map_or(0, f);
+    let _ = (-x).map_or(0, f);
+    let _ = (opt.or(other)).map_or(0, f);
+    let _ = opt.or(other).map_or(0, f).pow(2);
+    let _ = vec![opt.map_or(1, f)];
+    let _ = (v).len();
+    let _ = Vec::len(&v);
+    let _ = opt.map(f).filter(p).unwrap_or(0);
+    let _ = x.bad();
+}
+host process: exited

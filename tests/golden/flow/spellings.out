@@ -16,13 +16,11 @@ flow 11:5 `collect(map(iter(x), f))`
 flow 15:5 `<std::slice::Iter<'_, u32> as Iterator>::map::<u32, _>(x.iter(), f).collect::<Vec<_>>()`
   subject `x` 512..513
   method `iter` () 514..520
-  path `<std::slice::Iter<'_, u32> as Iterator>::map::<u32, _>` (`f`) 457..524
-  method `collect` () 525..544
+  path `<std::slice::Iter<'_, u32> as Iterator>::map::<u32, _>` types `::<u32, _>` (`f`) 457..524
+  method `collect` types `::<Vec<_>>` () 525..544
 flow 20:5 `count(Vec::len(&x.clone()).checked_add(1))`
-  subject `&x.clone()` 671..681
+  subject `x` 672..673
+  method `clone` () 674..681
   path `Vec::len` () 662..682
   method `checked_add` (`1`) 683..697
   call `count` () 656..698
-flow 20:21 `x.clone()`
-  subject `x` 672..673
-  method `clone` () 674..681

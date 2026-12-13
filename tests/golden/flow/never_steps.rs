@@ -15,6 +15,6 @@ fn never(x: S) {
     make()(x);
     // Closures are arguments, not steps.
     (|v: S| v)(x);
-    // Arguments of macros are not looked into (main tree only).
-    println!("{}", x.a().b());
+    // Arguments of macros nlint does not know are not parsed.
+    other!(x.a().b());
 }

@@ -1,0 +1,15 @@
+flow 3:13 `opt.map(f).unwrap()`
+  subject `opt` 138..141
+  method `map` (`f`) 142..148
+  method `unwrap` () 149..157
+flow 4:18 `x.a().b()`
+  subject `x` 181..182
+  method `a` () 183..186
+  method `b` () 187..190
+flow 4:29 `x.c()`
+  subject `x` 192..193
+  method `c` () 194..197
+flow 5:20 `x.a().b()`
+  subject `x` 219..220
+  method `a` () 221..224
+  method `b` () 225..228

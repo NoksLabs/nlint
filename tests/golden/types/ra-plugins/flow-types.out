@@ -1,0 +1,6 @@
+$ nlint check
+src/lib.rs:18:10: error[typed/option-map-unwrap]: `Option::map` then `unwrap` (method)
+src/lib.rs:18:29: error[typed/option-map-unwrap]: `Option::map` then `unwrap` (path)
+src/lib.rs:29:17: error[typed/option-map-unwrap]: `Option::map` then `unwrap` (method)
+3 problems (3 errors, 0 warnings)
+exit: 1
