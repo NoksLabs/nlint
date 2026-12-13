@@ -1,0 +1,25 @@
+// `unwrap()` in `if` conditions only: inside an `IF_EXPR`, but the search upwards stops at a
+// block that is a direct child of an `IF_EXPR` (a branch), so branch bodies do not count.
+// This is how nlint narrows a relation where ast-grep would use `field`.
+{
+  "pattern": "$X.unwrap()",
+  "inside": {
+    "kind": "IF_EXPR",
+    "stopBy": { "kind": "BLOCK_EXPR", "inside": { "kind": "IF_EXPR" } }
+  }
+}
+---
+fn f() {
+    if a.unwrap() {
+        b.unwrap();
+    } else {
+        c.unwrap();
+    }
+    if g(|| { d.unwrap() }) {}
+    if x {
+    } else if e.unwrap() {
+        h.unwrap();
+    }
+    while i.unwrap() {}
+    let j = k.unwrap();
+}

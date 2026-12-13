@@ -615,4 +615,39 @@ needs no Node:
 }]
 ```
 
+The keys of a pattern rule:
+
+| Key | Meaning |
+| --- | --- |
+| `id` | Required. The name used in `rules`, overrides and suppression comments. Not `nlint/...`. |
+| `pattern` | Rust code with metavariables: `$X` matches one node and captures it, `$$$X` zero or more siblings, `$_` and `$$$` the same without capturing. Names are uppercase. Whitespace, comments and commas outside macro token trees are ignored. |
+| `kind` | A node kind in rust-analyzer's upper-case form (`METHOD_CALL_EXPR`, `FN`, `MACRO_CALL`). A rule needs `pattern`, `kind` or both. |
+| `inside` | A rule that an ancestor must match. |
+| `has` | A rule that a descendant must match. |
+| `not` | A rule the node must not match. |
+| `stopBy` | In `inside` and `has`: how far to search. `"neighbor"` (the default) checks only the parent or the children, `"end"` goes all the way, and a rule object stops at the first node that matches it, after checking that node. |
+| `files` | Globs relative to the config directory. By default, all files. |
+| `severity` | `"off"`, `"warn"` (the default) or `"error"`. |
+| `message` | The finding's text. `$NAME` is replaced by the captured code. By default, `` matches `<pattern>` ``, or the `id` for a rule without a pattern. |
+
+`inside`, `has` and `not` take `pattern`, `kind`, `inside`, `has` and `not`, so rules nest.
+
+ast-grep's `field` key is not supported, and is not planned: nlint's tree has no field names. Narrow the relation
+with `kind` and a `stopBy` rule instead. This rule finds `unwrap()` in the condition of an `if` or `else if`, and
+not in its branches: the search upwards stops at a block whose parent is an `IF_EXPR`, which is a branch.
+
+```jsonc
+{
+  "id": "local/no-unwrap-in-condition",
+  "pattern": "$X.unwrap()",
+  "inside": {
+    "kind": "IF_EXPR",
+    "stopBy": { "kind": "BLOCK_EXPR", "inside": { "kind": "IF_EXPR" } }
+  }
+}
+```
+
+A case this cannot express, such as "in the left operand of a `BIN_EXPR`" when both sides have the same kind, needs
+a TypeScript rule with `ctx.children`.
+
 Use a TypeScript rule when you need logic: options, counting, comparing nodes, types or fixes.

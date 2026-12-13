@@ -2,7 +2,9 @@
 //!
 //! Ported from rust-analyzer `crates/parser/src/parser.rs` (MIT OR Apache-2.0, see NOTICE).
 //! Differences: no `drop_bomb` crate (an unfinished [`Marker`] is caught by a debug assertion),
-//! and one edition per input instead of one per token.
+//! one edition per input instead of one per token, and a nesting limit: [`MAX_DEPTH`] open
+//! nodes, plus [`MAX_LINKS`] links of `else if` chains, which the grammar parses in a loop
+//! (see [`Parser::start_link`]).
 
 use std::cell::Cell;
 use std::num::NonZeroU32;
@@ -26,16 +28,26 @@ pub(crate) struct Parser<'t> {
     events: Vec<Event>,
     errors: Vec<String>,
     steps: Cell<u32>,
-    /// Markers started and not yet completed or abandoned: the nesting depth.
+    /// Markers started and not yet completed or abandoned: the nesting depth. Link markers
+    /// ([`Parser::start_link`]) are counted in `links` instead.
     open: u32,
-    /// Set when `open` passed [`MAX_DEPTH`]: from then on the parser sees `EOF`, so the
-    /// grammar unwinds, and [`Parser::finish`] puts the rest of the input in an `ERROR` node.
+    /// Link markers started and not yet completed or abandoned.
+    links: u32,
+    /// Set when `open` passed [`MAX_DEPTH`] or `links` passed [`MAX_LINKS`]: from then on the
+    /// parser sees `EOF`, so the grammar unwinds, and [`Parser::finish`] puts the rest of the
+    /// input in an `ERROR` node.
     halted: bool,
 }
 
 /// The deepest nesting of open nodes the grammar may build. The grammar is recursive, so this
-/// bounds its stack use; real code stays far below it.
+/// bounds its stack use; real code stays far below it. Links of `else if` chains are not
+/// counted here but in [`MAX_LINKS`], so the tree is at most `MAX_DEPTH + MAX_LINKS` deep.
 pub(crate) const MAX_DEPTH: u32 = 1_500;
+
+/// The most open link markers ([`Parser::start_link`]): the arms of one `else if` chain, or of
+/// chains nested in one another. The grammar parses chains in a loop, so this bounds the tree
+/// depth, not the stack use.
+pub(crate) const MAX_LINKS: u32 = 100_000;
 
 const PARSER_STEP_LIMIT: usize = if cfg!(debug_assertions) {
     150_000
@@ -52,6 +64,7 @@ impl<'t> Parser<'t> {
             errors: Vec::new(),
             steps: Cell::new(0),
             open: 0,
+            links: 0,
             halted: false,
         }
     }
@@ -240,13 +253,33 @@ impl<'t> Parser<'t> {
     /// Starts a node. Everything consumed until the marker is completed belongs to it.
     pub(crate) fn start(&mut self) -> Marker {
         self.open += 1;
-        if self.open > MAX_DEPTH && !self.halted {
-            self.error("nesting too deep: the rest of the file is not parsed");
-            self.halted = true;
+        if self.open > MAX_DEPTH {
+            self.halt();
         }
         let pos = self.events.len() as u32;
         self.push_event(Event::tombstone());
-        Marker::new(pos)
+        Marker::new(pos, false)
+    }
+
+    /// Starts a node like [`Parser::start`], for a link of a chain that the grammar parses in a
+    /// loop instead of by recursion (the `IF_EXPR` of an `else if`). It counts towards
+    /// [`MAX_LINKS`] instead of [`MAX_DEPTH`]. Not in rust-analyzer, which recurses there.
+    pub(crate) fn start_link(&mut self) -> Marker {
+        self.links += 1;
+        if self.links > MAX_LINKS {
+            self.halt();
+        }
+        let pos = self.events.len() as u32;
+        self.push_event(Event::tombstone());
+        Marker::new(pos, true)
+    }
+
+    /// Stops parsing: from now on the parser sees `EOF` (reported once).
+    fn halt(&mut self) {
+        if !self.halted {
+            self.error("nesting too deep: the rest of the file is not parsed");
+            self.halted = true;
+        }
     }
 
     /// Consumes the next token, which must be `kind` (nothing once the parser has halted).
@@ -269,6 +302,7 @@ impl<'t> Parser<'t> {
     /// Consumes a float literal that is really `<int>.<int>` or `<int>.` after a field access.
     pub(crate) fn split_float(&mut self, mut marker: Marker) -> (bool, Marker) {
         assert!(self.at(SyntaxKind::FLOAT_NUMBER));
+        debug_assert!(!marker.link);
         let ends_in_dot = !self.inp.is_joint(self.pos);
         if !ends_in_dot {
             let new_marker = self.start();
@@ -396,16 +430,29 @@ impl<'t> Parser<'t> {
 /// An open node. It must be completed or abandoned.
 pub(crate) struct Marker {
     pos: u32,
+    /// Started by [`Parser::start_link`]: counted in `links`, not `open`.
+    link: bool,
     #[cfg(debug_assertions)]
     done: bool,
 }
 
 impl Marker {
-    fn new(pos: u32) -> Marker {
+    fn new(pos: u32, link: bool) -> Marker {
         Marker {
             pos,
+            link,
             #[cfg(debug_assertions)]
             done: false,
+        }
+    }
+
+    /// Closes the marker in the parser's counts.
+    #[inline]
+    fn close(&self, p: &mut Parser<'_>) {
+        if self.link {
+            p.links -= 1;
+        } else {
+            p.open -= 1;
         }
     }
 
@@ -420,7 +467,7 @@ impl Marker {
     /// Finishes the node with kind `kind`.
     pub(crate) fn complete(mut self, p: &mut Parser<'_>, kind: SyntaxKind) -> CompletedMarker {
         self.defuse();
-        p.open -= 1;
+        self.close(p);
         let idx = self.pos as usize;
         match &mut p.events[idx] {
             Event::Start { kind: slot, .. } => {
@@ -436,7 +483,7 @@ impl Marker {
     /// Drops the node; its children are attached to its parent.
     pub(crate) fn abandon(mut self, p: &mut Parser<'_>) {
         self.defuse();
-        p.open -= 1;
+        self.close(p);
         let idx = self.pos as usize;
         if idx == p.events.len() - 1 {
             assert!(matches!(
@@ -490,7 +537,7 @@ impl CompletedMarker {
     /// Extends this completed marker to the left, up to `m`.
     pub(crate) fn extend_to(self, p: &mut Parser<'_>, mut m: Marker) -> CompletedMarker {
         m.defuse();
-        p.open -= 1;
+        m.close(p);
         let idx = m.pos as usize;
         match &mut p.events[idx] {
             Event::Start { forward_parent, .. } => {
