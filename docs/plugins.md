@@ -560,8 +560,9 @@ create(ctx) {
 - A trait method is recognised by the definition of its output: `Iterator::map` gives
   `core::iter::adapters::map::Map`. `implements(input, "::core::iter::Iterator")` is `"unknown"` for
   `Iter<'_, u8>` today, so do not rely on it for iterators.
-- Inside macro arguments only a single-name input answers (see above): in `assert!(opt.map(f).unwrap() > 0)`
-  the input `opt` has a type, in `vec![opt.or(None).map(f).unwrap()]` the input `opt.or(None)` has none.
+- Inside macro arguments an input answers when it is a name or a call without `::` (see above): in
+  `assert!(opt.map(f).unwrap() > 0)` the input `opt` has a type, and in `vec![opt.or(None).map(f).unwrap()]`
+  so does `opt.or(None)`; in `vec![Option::Some(1).map(f).unwrap()]` the input has none.
 - Native rules have no type access: flows in Rust rules are syntax-only.
 
 ## Worked examples
