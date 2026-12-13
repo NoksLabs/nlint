@@ -1,0 +1,10 @@
+rules:
+  types/turbofish group=plugin fixable=- types=false default=off
+report:
+src/lib.rs:2:5: warning[types/turbofish]: collect GenericArgList `::<Vec<u8>>`
+src/lib.rs:3:5: warning[types/turbofish]: map GenericArgList `::<u8, _>`, count
+src/lib.rs:4:5: warning[types/turbofish]: with_capacity, len
+src/lib.rs:5:18: warning[types/turbofish]: collect GenericArgList `::<Vec<u8>>`
+src/lib.rs:6:5: warning[types/turbofish]: parse GenericArgList `::<u32>`, ?
+5 problems (0 errors, 5 warnings)
+host process: exited

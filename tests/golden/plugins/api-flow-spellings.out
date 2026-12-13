@@ -1,0 +1,8 @@
+rules:
+  steps/dump group=plugin fixable=- types=false default=off
+report:
+src/lib.rs:2:5: warning[steps/dump]: subject `v`, steps method:clone path:len
+src/lib.rs:3:5: warning[steps/dump]: subject `a`, steps call:replace
+src/lib.rs:4:5: warning[steps/dump]: subject `v`, steps path:push
+3 problems (0 errors, 3 warnings)
+host process: exited

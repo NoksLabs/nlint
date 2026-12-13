@@ -10,22 +10,27 @@
 //! Output per flow:
 //!
 //! ```text
-//! flow 3:5 `x.iter().map(f).collect()`
+//! flow 3:5 `x.iter().map(f).collect::<Vec<u8>>()`
 //!   subject `x` 40..41
 //!   method `iter` () 42..48
 //!   method `map` (`f`) 49..55
-//!   method `collect` () 56..65
+//!   method `collect` types `::<Vec<u8>>` () 56..76
 //! ```
 //!
 //! The flow line has the 1-based line and column of the root. Spans are UTF-8 byte ranges (see
-//! [`super::Step::span`]). Texts are shown with whitespace runs collapsed to one space.
+//! [`super::Step::span`]). `types` is the step's turbofish ([`super::Step::type_args`]), shown
+//! only when there is one. Texts are shown with whitespace runs collapsed to one space.
+//!
+//! Flows are built as rules see them: over the main tree with the parsed macro arguments spliced
+//! in ([`crate::syntax::Overlay::merged`]). Only the std macro list is parsed; macros from
+//! `macros.exprArgs` in `nlint.json` are seen by rules but not here.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::engine::LineIndex;
-use crate::syntax::{Edition, Tree, edition_for_file, parse};
+use crate::syntax::{Edition, MacroPaths, Tree, edition_for_file, parse_with};
 
 pub fn run(args: &[String]) -> u8 {
     let mut golden = None;
@@ -84,9 +89,15 @@ fn usage() -> u8 {
     2
 }
 
+/// The tree flows are built from: the main tree with the std macros' arguments spliced in.
+fn flow_tree(src: String, edition: Edition) -> Tree {
+    let parse = parse_with(src, edition, &MacroPaths::default());
+    parse.overlay.merged(&parse.tree).unwrap_or(parse.tree)
+}
+
 /// The flows of `src`, one block per flow.
 pub fn render(src: &str, edition: Edition) -> String {
-    let tree = parse(src, edition).tree;
+    let tree = flow_tree(src.to_string(), edition);
     let lines = LineIndex::new(src);
     let mut out = String::new();
     for f in super::flows(&tree) {
@@ -109,8 +120,12 @@ pub fn render(src: &str, edition: Edition) -> String {
                 .iter()
                 .map(|&a| format!("`{}`", shown(tree.text(a))))
                 .collect();
+            let types = s
+                .type_args
+                .map(|t| format!("types `{}` ", shown(tree.text(t))))
+                .unwrap_or_default();
             out.push_str(&format!(
-                "  {} `{}` ({}) {}..{}\n",
+                "  {} `{}` {types}({}) {}..{}\n",
                 s.kind.as_str(),
                 shown(s.callee),
                 args.join(", "),
@@ -132,7 +147,7 @@ fn shown(text: &str) -> String {
 
 /// `--count`: parses every `.rs` file under `paths` (skipping `target/` and hidden
 /// directories) and reports how many flows and steps were built and how long building took,
-/// apart from parsing.
+/// apart from parsing. Parsing includes the macro overlay and the merged tree.
 fn count_corpus(paths: &[PathBuf]) -> u8 {
     if paths.is_empty() {
         return usage();
@@ -154,7 +169,7 @@ fn count_corpus(paths: &[PathBuf]) -> u8 {
         bytes += src.len();
         let edition = edition_for_file(file).unwrap_or(Edition::LATEST);
         let t0 = Instant::now();
-        let tree: Tree = parse(src, edition).tree;
+        let tree = flow_tree(src, edition);
         let t1 = Instant::now();
         let built = super::flows(&tree);
         flow_time += t1.elapsed();

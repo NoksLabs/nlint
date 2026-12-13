@@ -1,0 +1,10 @@
+rules:
+  typed/map-unwrap group=plugin fixable=- types=true default=off
+report:
+src/lib.rs:2:9: warning[typed/map-unwrap]: input Fake<`opt`>, output Fake<`opt.map(f)`>
+1 problem (0 errors, 1 warning)
+types:
+  src/lib.rs: prefetch [typeOf 48..51, typeOf 48..58]
+  src/lib.rs: typeOf 48..51 -> Type("Fake<`opt`>")
+  src/lib.rs: typeOf 48..58 -> Type("Fake<`opt.map(f)`>")
+host process: exited

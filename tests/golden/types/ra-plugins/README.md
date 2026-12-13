@@ -18,3 +18,7 @@ receivers inside `assert!`, `println!`, `vec!` and `assert_eq!` arguments too.
 `task-handle` checks `ctx.types.definition`: a rule reports a `spawn(...)` call that is a statement of its own
 only when its type is defined at `handles::exec::task::Task`, not for another type named `Task`, nor for a
 tuple, array or closure that contains a `Task`.
+`flow-types` checks typed flows: a rule with `needs: { flows: true, types: true }` reports `map` then `unwrap`
+only when the input of `map` is an `Option` (by `ctx.types.definition`), in the method and the path spelling and
+inside `assert!`; not for a slice iterator, a user type with its own `map`, nor inside `vec![...]` where the input
+is not a single name.

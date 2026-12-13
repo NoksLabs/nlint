@@ -1,0 +1,52 @@
+flow 3:5 `Vec::len(&v.clone())`
+  subject `v` 132..133
+  method `clone` () 134..141
+  path `Vec::len` () 122..142
+flow 4:5 `consume(&mut v.iter().rev()).count()`
+  subject `v` 161..162
+  method `iter` () 163..169
+  method `rev` () 170..175
+  call `consume` () 148..176
+  method `count` () 177..184
+flow 5:5 `(*m.lock().unwrap()).pow(2)`
+  subject `m` 192..193
+  method `lock` () 194..200
+  method `unwrap` () 201..209
+  method `pow` (`2`) 211..217
+flow 6:5 `(&v.first()).is_some()`
+  subject `v` 225..226
+  method `first` () 227..234
+  method `is_some` () 236..245
+flow 7:5 `Vec::len(&v)`
+  subject `v` 261..262
+  path `Vec::len` () 251..263
+flow 8:5 `Vec::len(&&**v)`
+  subject `v` 282..283
+  path `Vec::len` () 269..284
+flow 9:5 `Vec::len(&(v.clone()))`
+  subject `v` 301..302
+  method `clone` () 303..310
+  path `Vec::len` () 290..312
+flow 10:5 `f(&raw const v.x()).g()`
+  subject `v` 331..332
+  method `x` () 333..336
+  call `f` () 318..337
+  method `g` () 338..341
+flow 15:5 `(-a.pow(2)).abs()`
+  subject `-a.pow(2)` 441..450
+  method `abs` () 452..457
+flow 15:7 `a.pow(2)`
+  subject `a` 442..443
+  method `pow` (`2`) 444..450
+flow 16:5 `(!v.is_empty()).then(|| 1)`
+  subject `!v.is_empty()` 464..477
+  method `then` (`|| 1`) 479..489
+flow 16:7 `v.is_empty()`
+  subject `v` 465..466
+  method `is_empty` () 467..477
+flow 17:5 `(a.pow(2) as i64).abs()`
+  subject `a.pow(2) as i64` 496..511
+  method `abs` () 513..518
+flow 17:6 `a.pow(2)`
+  subject `a` 496..497
+  method `pow` (`2`) 498..504

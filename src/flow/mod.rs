@@ -22,9 +22,12 @@ use std::ops::Range;
 pub enum StepKind {
     /// `x.f(a)`: the receiver is the input.
     Method,
-    /// `T::f(x, a)` with a qualified callee path: the first argument is the input.
+    /// `T::f(x, a)`: a call through a type or trait. The qualifier's last segment is `Self`, a
+    /// `<T as Trait>` anchor, a primitive type or starts with an upper-case letter. The first
+    /// argument is the input.
     Path,
-    /// `f(x, a)` with an unqualified callee: the first argument is the input.
+    /// `f(x, a)` or `mem::f(x, a)`: a free function, unqualified or qualified by a module path.
+    /// The first argument is the input.
     Call,
     /// `x?`.
     Try,
@@ -59,6 +62,10 @@ pub struct Step<'t> {
     pub callee: &'t str,
     /// The arguments other than the input, in order. Closures are arguments, never steps.
     pub args: Vec<NodeId>,
+    /// The turbofish of the method or function name (`::<T>` in `x.f::<T>()` and
+    /// `T::f::<U>(x)`), a `GENERIC_ARG_LIST` with its `::`. `None` for the operators and when the
+    /// type arguments belong to the qualifier (`Vec::<u8>::len(&v)`).
+    pub type_args: Option<NodeId>,
     /// The part of the source that is this step, in UTF-8 bytes: from the method name to the
     /// end of the call (`map(f)` in `x.map(f)`), the whole call for path and free calls, the
     /// `?` token, and `.await`.
@@ -70,7 +77,8 @@ pub struct Step<'t> {
 pub struct Flow<'t> {
     /// The outermost expression of the flow: the last step's node.
     pub root: NodeId,
-    /// The expression the steps start from, with parentheses removed.
+    /// The expression the steps start from, with parentheses, `&`, `&mut`, `&raw` and `*`
+    /// removed.
     pub subject: NodeId,
     /// Steps in the order they apply to the subject.
     pub steps: Vec<Step<'t>>,
@@ -208,11 +216,12 @@ fn is_step_kind(kind: SyntaxKind) -> bool {
     )
 }
 
-/// Whether `node` (a step) is the input of an enclosing step, looking through parentheses.
+/// Whether `node` (a step) is the input of an enclosing step, looking through parentheses,
+/// references and dereferences.
 fn consumed(tree: &Tree, node: NodeId) -> bool {
     let mut outer = node;
     while let Some(p) = tree.parent(outer) {
-        if tree.syntax_kind(p) != SyntaxKind::PAREN_EXPR {
+        if !is_transparent(tree, p) {
             break;
         }
         outer = p;
@@ -229,10 +238,23 @@ fn consumed(tree: &Tree, node: NodeId) -> bool {
     step_at(tree, parent).is_some_and(|(_, input)| input == node)
 }
 
-/// Parentheses removed: `((x))` gives `x`.
-fn unparen(tree: &Tree, mut node: NodeId) -> NodeId {
-    while tree.syntax_kind(node) == SyntaxKind::PAREN_EXPR {
-        match tree.child_nodes(node).next() {
+/// Whether a flow looks through `node` to its operand: parentheses, `&`, `&mut`, `&raw` and `*`.
+/// `-` and `!` compute a new value, so they end a flow.
+fn is_transparent(tree: &Tree, node: NodeId) -> bool {
+    match tree.syntax_kind(node) {
+        SyntaxKind::PAREN_EXPR | SyntaxKind::REF_EXPR => true,
+        SyntaxKind::PREFIX_EXPR => tree.child_token(node, SyntaxKind::STAR).is_some(),
+        _ => false,
+    }
+}
+
+/// The input as a flow sees it: `((x))`, `&mut x` and `&*x` give `x`.
+fn input_expr(tree: &Tree, mut node: NodeId) -> NodeId {
+    while is_transparent(tree, node) {
+        match tree
+            .child_nodes(node)
+            .find(|&c| tree.syntax_kind(c) != SyntaxKind::ATTR)
+        {
             Some(inner) => node = inner,
             None => break,
         }
@@ -240,7 +262,7 @@ fn unparen(tree: &Tree, mut node: NodeId) -> NodeId {
     node
 }
 
-/// The step at `node` and its input expression (parentheses removed), if `node` is a step.
+/// The step at `node` and its input expression (see [`input_expr`]), if `node` is a step.
 fn step_at(tree: &Tree, node: NodeId) -> Option<(Step<'_>, NodeId)> {
     match tree.syntax_kind(node) {
         SyntaxKind::METHOD_CALL_EXPR => method_step(tree, node),
@@ -269,8 +291,17 @@ fn text(tree: &Tree, span: Range<u32>) -> &str {
 fn method_step(tree: &Tree, node: NodeId) -> Option<(Step<'_>, NodeId)> {
     let mut children = tree.child_nodes(node);
     let receiver = children.next()?;
-    let name = tree.child_of_kind(node, SyntaxKind::NAME_REF)?;
-    let arg_list = tree.child_of_kind(node, SyntaxKind::ARG_LIST)?;
+    // One pass over the rest: `NAME_REF`, then an optional `GENERIC_ARG_LIST`, then `ARG_LIST`.
+    let (mut name, mut type_args, mut arg_list) = (None, None, None);
+    for c in children {
+        match tree.syntax_kind(c) {
+            SyntaxKind::NAME_REF if name.is_none() => name = Some(c),
+            SyntaxKind::GENERIC_ARG_LIST if type_args.is_none() => type_args = Some(c),
+            SyntaxKind::ARG_LIST if arg_list.is_none() => arg_list = Some(c),
+            _ => {}
+        }
+    }
+    let (name, arg_list) = (name?, arg_list?);
     let name_span = node_span(tree, name);
     let name_text = text(tree, name_span.clone());
     let step = Step {
@@ -279,9 +310,10 @@ fn method_step(tree: &Tree, node: NodeId) -> Option<(Step<'_>, NodeId)> {
         name: name_text,
         callee: name_text,
         args: tree.child_nodes(arg_list).collect(),
+        type_args,
         span: name_span.start..node_span(tree, node).end,
     };
-    Some((step, unparen(tree, receiver)))
+    Some((step, input_expr(tree, receiver)))
 }
 
 /// `f(x, args)` or `T::f(x, args)`: the first argument is the input.
@@ -299,10 +331,9 @@ fn call_step(tree: &Tree, node: NodeId) -> Option<(Step<'_>, NodeId)> {
     if !name_text.starts_with(|c: char| c.is_lowercase() || c == '_') {
         return None;
     }
-    let kind = if tree.child_of_kind(path, SyntaxKind::PATH).is_some() {
-        StepKind::Path
-    } else {
-        StepKind::Call
+    let kind = match tree.child_of_kind(path, SyntaxKind::PATH) {
+        Some(qualifier) if type_qualified(tree, qualifier) => StepKind::Path,
+        _ => StepKind::Call,
     };
     let arg_list = tree.child_of_kind(node, SyntaxKind::ARG_LIST)?;
     let mut args = tree.child_nodes(arg_list);
@@ -313,9 +344,30 @@ fn call_step(tree: &Tree, node: NodeId) -> Option<(Step<'_>, NodeId)> {
         name: name_text,
         callee: text(tree, node_span(tree, callee)),
         args: args.collect(),
+        type_args: tree.child_of_kind(segment, SyntaxKind::GENERIC_ARG_LIST),
         span: node_span(tree, node),
     };
-    Some((step, unparen(tree, input)))
+    Some((step, input_expr(tree, input)))
+}
+
+/// The primitive types, which name a type in lower case (`u8::from(x)`, `str::len(s)`).
+const PRIMITIVES: [&str; 19] = [
+    "char", "bool", "str", "isize", "i8", "i16", "i32", "i64", "i128", "usize", "u8", "u16", "u32",
+    "u64", "u128", "f16", "f32", "f64", "f128",
+];
+
+/// Whether the callee's qualifier names a type or trait rather than a module, by naming
+/// convention: its last segment is `Self`, a `<T as Trait>` anchor, a primitive type, or starts
+/// with an upper-case letter. `mem::drop`, `self::f` and `crate::util::f` name modules.
+fn type_qualified(tree: &Tree, qualifier: NodeId) -> bool {
+    let Some(segment) = tree.child_of_kind(qualifier, SyntaxKind::PATH_SEGMENT) else {
+        return true;
+    };
+    let Some(name) = tree.child_of_kind(segment, SyntaxKind::NAME_REF) else {
+        return true;
+    };
+    let name = tree.text(name);
+    name == "Self" || name.starts_with(char::is_uppercase) || PRIMITIVES.contains(&name)
 }
 
 /// `x?` and `x.await`.
@@ -336,7 +388,8 @@ fn operator_step(tree: &Tree, node: NodeId, kind: StepKind) -> Option<(Step<'_>,
         name,
         callee: name,
         args: Vec::new(),
+        type_args: None,
         span: token_span(tree, start).start..node_span(tree, node).end,
     };
-    Some((step, unparen(tree, input)))
+    Some((step, input_expr(tree, input)))
 }

@@ -257,13 +257,33 @@ nlint normalises the spellings, so `x.iter().map(f)`, `Iterator::map(x.iter(), f
 all subject `x` with steps `iter`, `map`. A step is
 
 ```ts
-{ kind: "method" | "path" | "call" | "try" | "await", name, callee, node, args, span }
+{ kind: "method" | "path" | "call" | "try" | "await", name, callee, node, args, typeArgs, span }
 ```
 
 `name` is the method or function name (`?` and `await` for those operators), `callee` is the callee as
 written (`Iterator::map`), `node` is the step's expression, `args` are the arguments other than the input,
-and `span` runs from the method name to the end of the call (`on_press(open)`), which is a good place to
-report. A flow is `{ subject, steps, node }`, where `node` is the outermost expression.
+`typeArgs` is the turbofish of the method or function name (the `GenericArgList` `::<Vec<u8>>` in
+`it.collect::<Vec<u8>>()`, or `null`; in `Vec::<u8>::len(&v)` the type arguments belong to the type, so it is
+`null`), and `span` runs from the method name to the end of the call (`on_press(open)`), which is a good place
+to report. A flow is `{ subject, steps, node }`, where `node` is the outermost expression.
+
+The kinds:
+
+- `method` is `x.f(a)`; the receiver is the input.
+- `path` is a call through a type or trait: `T::f(x, a)`, `Self::f(x)`, `<T as Trait>::f(x)`, `u8::from(x)`.
+  Whether the qualifier names a type is decided by naming convention: its last segment is `Self`, a `<T>`
+  anchor, a primitive type or starts with an upper-case letter.
+- `call` is a free function: `f(x, a)`, and also `mem::drop(x)` or `crate::util::f(x)`, whose qualifier names
+  a module. So `drop(x)` and `std::mem::drop(x)` are the same kind, whatever the file imports.
+- `try` is `x?` and `await` is `x.await`.
+
+For `path` and `call` the first argument is the input, for every function: `T::new(a, b)` and `max(a, b)` are
+steps with input `a`, though `a` may not be "the value". A rule about method chains should check
+`kind === "method"`, or stop at the first step of another kind.
+
+`&`, `&mut`, `&raw` and `*` on an input are looked through, as parentheses are: `Vec::len(&x.clone())` is one
+flow with subject `x` and steps `clone`, `len`, and `Vec::len(&v)` has subject `v`. `-x` and `!x` compute a new
+value, so they end a flow.
 
 Two ways to get flows, both needing `meta.needs.flows: true`:
 
@@ -273,8 +293,8 @@ Two ways to get flows, both needing `meta.needs.flows: true`:
   chain.
 
 What is not a step: closures (they are arguments, and chains inside them are separate flows), calls of
-upper-case names such as `Some(x)` and `Wrapper(x)`, and calls without arguments (`button()` is the
-subject). A plain call with arguments is a step whose input is its first argument, so `icon("x").on_press(f)`
+upper-case names such as `Some(x)` and `Wrapper(x)` (read as constructors, which also catches FFI functions
+named in CamelCase, such as `CloseHandle(h)`), and calls without arguments (`button()` is the subject). A plain call with arguments is a step whose input is its first argument, so `icon("x").on_press(f)`
 has subject `"x"` and steps `icon`, `on_press`.
 
 ### Reporting
@@ -341,7 +361,46 @@ Set `meta.fixable: "fix"` and pass `fix` in the report. `nlint fix` (or `nlint c
 }),
 ```
 
-The fixer has `replace`, `insertBefore`, `insertAfter` and `remove`. A fix may return one edit or a list.
+The fixer has `replace`, `insertBefore`, `insertAfter`, `remove` and `replaceSteps`. A fix may return one edit
+or a list.
+
+`fixer.replaceSteps(flow, start, count, text)` replaces `count` consecutive steps of a flow, from index
+`start`, with `text`: a method-chain suffix such as `".map_or(0, f)"`, or `""` to remove the steps. The input of
+the first replaced step is kept as written, and put in parentheses when it becomes a receiver that needs them,
+so `Option::map(-x, f).unwrap_or(0)` becomes `(-x).map_or(0, f)`, not `-x.map_or(0, f)`. Steps after the range
+are left as they are. It throws a `RangeError` when the steps are out of range.
+
+```ts
+"map-or": defineRule({
+  meta: { group: "style", fixable: "fix", needs: { flows: true } },
+  create(ctx) {
+    return {
+      Flow(flow) {
+        flow.steps.forEach((s, i) => {
+          const next = flow.steps[i + 1];
+          if (s.name !== "map" || next?.name !== "unwrap_or") return;
+          // The replacement is a method call: skip free functions named `map`.
+          if (s.kind === "call" || next.kind === "call") return;
+          const [f] = s.args;
+          const [d] = next.args;
+          if (!f || !d) return;
+          ctx.report({
+            node: s.span,
+            message: "use `map_or`",
+            fix: (fixer) => fixer.replaceSteps(flow, i, 2, `.map_or(${ctx.text(d)}, ${ctx.text(f)})`),
+          });
+        });
+      },
+    };
+  },
+}),
+```
+
+That fix turns `opt.map(f).unwrap_or(0)`, `Option::map(opt, f).unwrap_or(0)` and
+`Option::unwrap_or(Option::map(opt, f), 0)` into `opt.map_or(0, f)`. The text is written as a method call, so
+the rule must know the steps are methods on the input: check the kind, as above, or the type (see
+[Typed flows](#typed-flows)). Comments inside the replaced steps are dropped. To replace the subject and the
+first `n` steps, no helper is needed: `fixer.replace(flow.steps[n - 1].node, text)`.
 When two fixes overlap or touch, nlint applies the first and re-lints, so the other is retried in the next
 pass (up to 10 passes). Use `suggest: [{ messageId, fix }]` for changes that should never be applied
 automatically.
@@ -426,6 +485,35 @@ alone.
   rust-analyzer all of them at once, then the real pass answers them. Keep `create` and visitors free of
   side effects.
 
+### Typed flows
+
+Flows are matched by name, so `map` on an `Option`, an iterator and a user type is the same step. A rule with
+both needs can ask the type of a step's input to tell them apart, in every spelling:
+
+```ts
+meta: { needs: { flows: true, types: true } },
+create(ctx) {
+  return {
+    Flow(flow) {
+      flow.steps.forEach((s, i) => {
+        if (s.name !== "map") return;
+        const input = i === 0 ? flow.subject : flow.steps[i - 1].node;
+        if (ctx.types.definition(input)?.path === "core::option::Option") { /* Option::map */ }
+      });
+    },
+  };
+},
+```
+
+- The input of step `i` is the subject for the first step and the previous step's `node` otherwise.
+  `typeOf(s.node)` is the step's output type.
+- A trait method is recognised by the definition of its output: `Iterator::map` gives
+  `core::iter::adapters::map::Map`. `implements(input, "::core::iter::Iterator")` is `"unknown"` for
+  `Iter<'_, u8>` today, so do not rely on it for iterators.
+- Inside macro arguments only a single-name input answers (see above): in `assert!(opt.map(f).unwrap() > 0)`
+  the input `opt` has a type, in `vec![opt.or(None).map(f).unwrap()]` the input `opt.or(None)` has none.
+- Native rules have no type access: flows in Rust rules are syntax-only.
+
 ## Worked examples
 
 Both patterns come from builder-style UI frameworks and async runtimes. The names are generic; adapt them to
@@ -452,9 +540,15 @@ vec![
   create(ctx) {
     return {
       Flow(flow) {
-        const press = flow.steps.find((s) => s.kind === "method" && s.name === "on_press");
-        if (!press || flow.steps.some((s) => s.name === "key")) return;
-        ctx.report({ node: press.span, messageId: "missing" });
+        const at = flow.steps.findIndex((s) => s.kind === "method" && s.name === "on_press");
+        if (at < 0) return;
+        // The element is the run of method steps around `on_press`.
+        let first = at;
+        let last = at;
+        while (first > 0 && flow.steps[first - 1].kind === "method") first--;
+        while (last + 1 < flow.steps.length && flow.steps[last + 1].kind === "method") last++;
+        if (flow.steps.slice(first, last + 1).some((s) => s.name === "key")) return;
+        ctx.report({ node: flow.steps[at].span, messageId: "missing" });
       },
     };
   },
@@ -465,7 +559,10 @@ vec![
 src/lib.rs:10:32: error[ui/press-needs-key]: an element with `on_press` needs a `key`
 ```
 
-The second chain is inside `vec![...]`, which nlint parses (see [Macros](#macros)). A chain inside a closure
+The rule looks for `key` only among the method steps around `on_press`. A path or free call starts another
+value: in `Wrap::new(button().on_press(f), style).key("k")`, `Wrap::new` is a step whose input is the button,
+and the `key` that follows is the wrapper's, not the button's. The second chain is
+inside `vec![...]`, which nlint parses (see [Macros](#macros)). A chain inside a closure
 argument (`.on_press(|_| row().on_press(f))`) is a flow of its own and is checked on its own.
 
 ### A handle rule: a spawned task that is dropped

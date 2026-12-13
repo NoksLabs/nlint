@@ -60,8 +60,9 @@ declare module "nlint" {
   /** One step of a flow. */
   export interface Step {
     /**
-     * How the step is spelled: `x.f(a)` (method), `T::f(x, a)` (path), `f(x, a)` (call),
-     * `x?` (try) or `x.await` (await).
+     * How the step is spelled: `x.f(a)` (method), `T::f(x, a)` through a type or trait (path),
+     * `f(x, a)` or `mem::f(x, a)` (call), `x?` (try) or `x.await` (await). For path and call the
+     * first argument is the input.
      */
     readonly kind: "method" | "path" | "call" | "try" | "await";
     /** The function name (last path segment), `?` or `await`. */
@@ -72,6 +73,8 @@ declare module "nlint" {
     readonly node: SyntaxNode;
     /** The arguments other than the input, in order. */
     readonly args: SyntaxNode[];
+    /** The turbofish (`::<T>`) of the method or function name, a `GenericArgList`, or null. */
+    readonly typeArgs: SyntaxNode | null;
     /** From the method name to the end of the call (`on_press(f)` in `x.on_press(f)`). */
     readonly span: Span;
   }
@@ -84,7 +87,7 @@ declare module "nlint" {
   export interface Flow {
     /** The outermost expression: the last step's node. */
     readonly node: SyntaxNode;
-    /** The expression the steps start from, parentheses removed. */
+    /** The expression the steps start from, with parentheses, `&`, `&mut` and `*` removed. */
     readonly subject: SyntaxNode;
     /** Steps in the order they apply to the subject. */
     readonly steps: Step[];
@@ -117,6 +120,13 @@ declare module "nlint" {
     insertBefore(target: Span, text: string): Edit;
     insertAfter(target: Span, text: string): Edit;
     remove(target: Span): Edit;
+    /**
+     * Replaces `count` consecutive steps of `flow`, from index `start`, with `text`: a method-chain
+     * suffix such as ".map_or(0, f)", or "" to remove the steps. The input of the first replaced
+     * step is kept as written, in parentheses where a receiver needs them. Throws RangeError when
+     * the steps are out of range.
+     */
+    replaceSteps(flow: Flow, start: number, count: number, text: string): Edit;
   }
 
   export type FixInput = Edit | Edit[] | ((fixer: Fixer) => Edit | Edit[] | null | undefined);
