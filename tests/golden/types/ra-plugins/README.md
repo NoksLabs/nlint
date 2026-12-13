@@ -20,8 +20,8 @@ only when its type is defined at `handles::exec::task::Task`, not for another ty
 tuple, array or closure that contains a `Task`.
 `flow-types` checks typed flows: a rule with `needs: { flows: true, types: true }` reports `map` then `unwrap`
 only when the input of `map` is an `Option` (by `ctx.types.definition`), in the method and the path spelling and
-inside `assert!`; not for a slice iterator, a user type with its own `map`, nor inside `vec![...]` where the input
-is not a single name.
+inside `assert!` and `vec![...]` (where the input of `map` is the call `opt.or(None)`); not for a slice
+iterator nor a user type with its own `map`.
 `implements` checks `ctx.types.implements` for `Clone` on the argument of each `check(...)` call: references
 and elided lifetimes (`&str`, `&mut Vec<u8>`, `Iter<'_, u8>`), a named lifetime, `HashMap` (whose displayed
 `RandomState` is not in scope), a type the file does not import (`Duration`) and a closure, which stay

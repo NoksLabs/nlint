@@ -24,7 +24,7 @@ pub fn others(v: &[u8], w: Wrapper) -> u8 {
     n + w.map(inc).unwrap()
 }
 
-// Inside macro arguments only a single-name input answers.
+// Inside macro arguments a name or a call without `::` answers.
 pub fn in_macros(opt: Option<u8>) -> Vec<u8> {
     assert!(opt.map(inc).unwrap() > 0);
     vec![opt.or(None).map(inc).unwrap()]
