@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub use crate::syntax::{
-    Edition, Element, Kind, NO_PARENT, NodeId, NodeIndex, Parse, SyntaxKind, Tree,
+    Edition, Element, Kind, MergeMap, NO_PARENT, NodeId, NodeIndex, Parse, SyntaxKind, Tree,
 };
 
 /// Kind constants the engine needs, with rust-analyzer's names and values.

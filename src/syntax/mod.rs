@@ -26,7 +26,7 @@ mod unicode;
 
 pub use edition::{Edition, edition_for_file};
 pub use kinds::SyntaxKind;
-pub use overlay::{CallSite, MACROS, MacroArgs, MacroPaths, Overlay, Shape};
+pub use overlay::{CallSite, MACROS, MacroArgs, MacroPaths, MergeMap, Overlay, Shape};
 pub use tree::{Children, Element};
 
 /// A token or node kind: the value of a [`SyntaxKind`].

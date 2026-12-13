@@ -1,0 +1,11 @@
+rules:
+  t/default group=plugin fixable=- types=true default=off
+report:
+src/lib.rs:2:13: warning[t/default]: receiver Fake<`o`>
+src/lib.rs:3:13: warning[t/default]: receiver Fake<`o`>
+2 problems (0 errors, 2 warnings)
+types:
+  src/lib.rs: prefetch [typeOf 34..35, typeOf 79..80]
+  src/lib.rs: typeOf 34..35 -> Type("Fake<`o`>")
+  src/lib.rs: typeOf 79..80 -> Type("Fake<`o`>")
+host process: exited

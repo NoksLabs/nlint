@@ -437,12 +437,59 @@ impl Matcher<'_, '_> {
         let Some((&t, trest)) = ts.split_first() else {
             return false;
         };
+        if let Some((np, nt)) = self.glued(ps, ts) {
+            return self.seq(&ps[np..], &ts[nt..], env);
+        }
         let mark = env.len();
         if self.el(first, t, env) && self.seq(rest, trest, env) {
             return true;
         }
         env.truncate(mark);
         false
+    }
+
+    /// A glued operator on one side against its pieces on the other: inside a token tree the
+    /// main tree has one token per character of `::`, `->` or `>>`, so an overlay node lists
+    /// `:` `:` where a pattern written outside a macro has `::` (and the other way round).
+    /// Returns how many pattern and target elements spell the same punctuation, when both
+    /// sides start with differing punctuation tokens and the pieces are adjacent tokens.
+    fn glued(&self, ps: &[El], ts: &[El]) -> Option<(usize, usize)> {
+        let tok = |xs: &[El], k: usize| match xs.get(k) {
+            Some(&El::Tok(t)) => Some(t),
+            _ => None,
+        };
+        let punct = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_punctuation());
+        let (p0, t0) = (tok(ps, 0)?, tok(ts, 0)?);
+        let (mut a, mut b) = (
+            self.pdoc.token_text(p0).to_string(),
+            self.doc.token_text(t0).to_string(),
+        );
+        if a == b || !punct(&a) || !punct(&b) {
+            return None;
+        }
+        let (mut i, mut j, mut lp, mut lt) = (1, 1, p0, t0);
+        while a != b {
+            if a.len() < b.len() && b.starts_with(&a) {
+                let n = tok(ps, i).filter(|&n| n == lp + 1)?;
+                let text = self.pdoc.token_text(n);
+                if !punct(text) {
+                    return None;
+                }
+                a.push_str(text);
+                (lp, i) = (n, i + 1);
+            } else if b.len() < a.len() && a.starts_with(&b) {
+                let n = tok(ts, j).filter(|&n| n == lt + 1)?;
+                let text = self.doc.token_text(n);
+                if !punct(text) {
+                    return None;
+                }
+                b.push_str(text);
+                (lt, j) = (n, j + 1);
+            } else {
+                return None;
+            }
+        }
+        Some((i, j))
     }
 
     fn bind(&self, meta: &Meta, elements: Vec<El>, env: &mut Env) -> bool {

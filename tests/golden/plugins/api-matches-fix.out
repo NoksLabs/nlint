@@ -1,0 +1,15 @@
+rules:
+  d/default group=plugin fixable=fix types=false default=off
+report:
+fixed 3 problems
+=== src/lib.rs after fix
+fn f(o: Option<u8>, v: Vec<Option<u8>>) -> u8 {
+    let a = o.unwrap_or_default();
+    let b = v
+        .first()
+        .copied()
+        .flatten().unwrap_or_default();
+    assert!(o.unwrap_or_default() == 0);
+    a + b + o.unwrap_or(1)
+}
+host process: exited

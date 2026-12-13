@@ -14,12 +14,18 @@
 //! skipped for the rest of the run.
 //!
 //! Files larger than [`MAX_FILE_BYTES`] are not sent to the host; [`Plugins::note`] lists them.
+//!
+//! `ctx.matches(node, pattern)` asks `pattern/matches {pattern}` once per pattern and file:
+//! [`Matches`] runs the pattern engine over the main tree and the overlay, as for the
+//! `patterns` of `nlint.json`, and translates the matched nodes into ids of the tree the host
+//! walks (the merged tree) with the [`MergeMap`] that built it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::rules::{Check, Rule};
-use super::syntax_api::{self, Edition, Tree};
+use super::syntax_api::{self, Edition, MergeMap, NodeIndex, Parse, Tree};
 use super::{
     Diagnostic, Edit, Fix, FixKind, Fixed, Needs, Registry, Reported, RuleMeta, Settings, Severity,
     Span, directives,
@@ -27,7 +33,8 @@ use super::{
 use crate::config::Config;
 use crate::host::{self, Host};
 use crate::json::Value;
-use crate::syntax::SyntaxKind;
+use crate::pattern::{Doc, El, Origin, Pattern, PatternError, RuleObj};
+use crate::syntax::{MacroPaths, SyntaxKind};
 use crate::types::{Answer, Query, Readiness, TypeBackend};
 
 /// Reports plugin rule exceptions and host crashes.
@@ -82,6 +89,8 @@ pub struct Plugins {
     max_file_bytes: usize,
     /// The config directory, canonical: `types.definition` files are shown relative to it.
     base: PathBuf,
+    /// Patterns compiled for `ctx.matches`, kept across files.
+    patterns: PatternCache,
 }
 
 impl Plugins {
@@ -257,6 +266,7 @@ pub fn load(
             too_large: Vec::new(),
             max_file_bytes: MAX_FILE_BYTES,
             base: crate::types::text::normalize(base),
+            patterns: PatternCache::default(),
         }),
     })
 }
@@ -335,8 +345,16 @@ pub fn lint_tree(
     settings: &Settings,
     types: &mut Types,
 ) -> Vec<Reported> {
-    super::lint_tree(parse, registry, settings, |tree, _| match plugins {
-        Some(p) => run_plugins(p, file, tree, registry, settings, types),
+    super::lint_tree(parse, registry, settings, |tree, _, map| match plugins {
+        Some(p) => {
+            let matches = Matches::new(
+                parse,
+                map,
+                &settings.macros,
+                std::mem::take(&mut p.patterns),
+            );
+            run_plugins(p, file, tree, registry, settings, types, matches)
+        }
         None => super::Extra::default(),
     })
 }
@@ -517,6 +535,8 @@ impl Types {
     }
 }
 
+/// Runs the plugin rules over `tree` (the merged tree). `matches` answers `ctx.matches`; its
+/// cache goes back to `plugins` on every return.
 fn run_plugins(
     plugins: &mut Plugins,
     target: FileRef<'_>,
@@ -524,6 +544,29 @@ fn run_plugins(
     registry: &Registry,
     settings: &Settings,
     types: &mut Types,
+    mut matches: Matches<'_>,
+) -> super::Extra {
+    let extra = run_plugins_with(
+        plugins,
+        target,
+        tree,
+        registry,
+        settings,
+        types,
+        &mut matches,
+    );
+    plugins.patterns = matches.into_cache();
+    extra
+}
+
+fn run_plugins_with(
+    plugins: &mut Plugins,
+    target: FileRef<'_>,
+    tree: &Tree,
+    registry: &Registry,
+    settings: &Settings,
+    types: &mut Types,
+    matches: &mut Matches<'_>,
 ) -> super::Extra {
     let rules: Vec<&Rule> = registry
         .rules
@@ -593,7 +636,7 @@ fn run_plugins(
             .any(|r| r.meta.needs.types && r.meta.needs.flows)
             .then(|| host::encode_flows(tree));
         let params = lint_params(plugins, target, tree, &type_aware, settings, flows, true);
-        record_and_prefetch(plugins, target, tree, params, types);
+        record_and_prefetch(plugins, target, tree, params, types, matches);
     }
     let flows = rules
         .iter()
@@ -613,6 +656,7 @@ fn run_plugins(
     let mut on_request = |method: &str, p: &Value| -> Result<Value, String> {
         match method {
             "file/tree" => Ok(host::encode_tree(tree)),
+            "pattern/matches" => Ok(matches.answer(p)),
             "types/typeOf" => {
                 let span = wire_span(p.get("span"), source).ok_or("invalid span")?;
                 let Some(types) = types.usable() else {
@@ -774,7 +818,6 @@ fn lint_params(
                 Value::Null
             },
         ),
-        ("matches", Value::Array(Vec::new())),
     ];
     if let Some(f) = flows {
         members.push(("flows", f));
@@ -803,11 +846,13 @@ fn record_and_prefetch(
     tree: &Tree,
     params: Value,
     types: &mut Types,
+    matches: &mut Matches<'_>,
 ) {
     let source = tree.source.as_str();
-    let mut on_request = |method: &str, _: &Value| -> Result<Value, String> {
+    let mut on_request = |method: &str, p: &Value| -> Result<Value, String> {
         match method {
             "file/tree" => Ok(host::encode_tree(tree)),
+            "pattern/matches" => Ok(matches.answer(p)),
             other => Err(format!("`{other}` is not available while recording")),
         }
     };
@@ -843,6 +888,147 @@ fn record_and_prefetch(
     }
     if let (false, Some(backend)) = (queries.is_empty(), types.usable()) {
         backend.prefetch(target.file, &queries);
+    }
+}
+
+/// Patterns compiled for `ctx.matches`, by text, with the `macros` they were compiled with (a
+/// file whose settings have other macros clears the cache). The cache is bounded: adding a
+/// pattern when it holds [`PATTERN_CACHE_MAX`] entries clears it first, so a rule that builds
+/// pattern strings per node cannot grow it without limit.
+#[derive(Default)]
+struct PatternCache {
+    macros: Arc<MacroPaths>,
+    by_text: HashMap<String, Result<RuleObj, PatternError>>,
+}
+
+/// The most patterns [`PatternCache`] keeps.
+const PATTERN_CACHE_MAX: usize = 256;
+
+/// Answers `pattern/matches` for one file.
+struct Matches<'a> {
+    parse: &'a Parse,
+    /// `None` when the host's tree is the main tree (nothing was spliced in).
+    map: Option<&'a MergeMap>,
+    /// The main tree's index and the file as one tree, built on the first request.
+    doc: Option<(NodeIndex, Doc<'a>)>,
+    cache: PatternCache,
+}
+
+impl<'a> Matches<'a> {
+    fn new(
+        parse: &'a Parse,
+        map: Option<&'a MergeMap>,
+        macros: &Arc<MacroPaths>,
+        mut cache: PatternCache,
+    ) -> Matches<'a> {
+        if !Arc::ptr_eq(&cache.macros, macros) && *cache.macros != **macros {
+            cache.by_text.clear();
+            cache.macros = Arc::clone(macros);
+        }
+        Matches {
+            parse,
+            map,
+            doc: None,
+            cache,
+        }
+    }
+
+    fn into_cache(self) -> PatternCache {
+        self.cache
+    }
+
+    /// `{vars: [[name, multi]], matches: [[node, [[code, ...] per var]]]}` for `{pattern}`, or
+    /// `{error, offset}` when the pattern does not compile. Node ids and codes `>= 0` are ids of
+    /// the host's tree; a code `< 0` is token `-(code + 1)`.
+    fn answer(&mut self, p: &Value) -> Value {
+        let text = p.get("pattern").and_then(Value::as_str).unwrap_or("");
+        let macros = Arc::clone(&self.cache.macros);
+        let cache = &mut self.cache.by_text;
+        if cache.len() >= PATTERN_CACHE_MAX && !cache.contains_key(text) {
+            cache.clear();
+        }
+        let rule = self
+            .cache
+            .by_text
+            .entry(text.to_string())
+            .or_insert_with(|| {
+                Pattern::compile_with(text, &macros).map(|pattern| RuleObj {
+                    pattern: Some(pattern),
+                    ..RuleObj::default()
+                })
+            });
+        let rule = match rule {
+            Ok(rule) => &*rule,
+            Err(e) => {
+                return Value::object([
+                    ("error", Value::from(e.message.as_str())),
+                    ("offset", Value::Int(e.offset as i64)),
+                ]);
+            }
+        };
+        let parse = self.parse;
+        let (index, doc) = self
+            .doc
+            .get_or_insert_with(|| (syntax_api::index(&parse.tree), Doc::new(parse)));
+        let vars = rule
+            .pattern
+            .as_ref()
+            .map(Pattern::metavariable_kinds)
+            .unwrap_or_default();
+        let map = self.map;
+        let node_id = |n: crate::pattern::NodeRef| -> Option<i64> {
+            let id = match (n.origin, map) {
+                (Origin::Main, None) => n.id.0,
+                (Origin::Main, Some(m)) => *m.main.get(n.id.0 as usize)?,
+                (Origin::Overlay, Some(m)) => *m.overlay.get(n.id.0 as usize)?,
+                // Without a merged tree the host cannot see overlay nodes.
+                (Origin::Overlay, None) => return None,
+            };
+            Some(i64::from(id))
+        };
+        let mut out = Vec::new();
+        for m in rule.find_all(doc, index) {
+            let Some(node) = node_id(m.node) else {
+                continue;
+            };
+            let mut caps = Vec::with_capacity(vars.len());
+            let mut complete = true;
+            for (name, _) in &vars {
+                let mut codes = Vec::new();
+                let elements = m
+                    .captures
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map_or(&[][..], |(_, c)| &c.elements[..]);
+                for &e in elements {
+                    let code = match e {
+                        El::Node(n) => node_id(n),
+                        El::Tok(t) => Some(-(i64::from(t)) - 1),
+                    };
+                    match code {
+                        Some(c) => codes.push(Value::Int(c)),
+                        None => complete = false,
+                    }
+                }
+                caps.push(Value::Array(codes));
+            }
+            if complete {
+                out.push(Value::Array(vec![Value::Int(node), Value::Array(caps)]));
+            }
+        }
+        Value::object([
+            (
+                "vars",
+                Value::Array(
+                    vars.iter()
+                        .map(|(n, multi)| {
+                            Value::Array(vec![Value::from(n.as_str()), Value::Bool(*multi)])
+                        })
+                        .collect(),
+                ),
+            ),
+            ("matches", Value::Array(out)),
+        ])
     }
 }
 

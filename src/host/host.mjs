@@ -7,7 +7,8 @@
 // `ctx.types` synchronous without a blocking read of stdin.
 //
 // Requests from nlint: `init`, `configure`, `lintFile`, `shutdown`.
-// Requests to nlint: `types/typeOf`, `types/implements`, `types/definition`, `file/tree`.
+// Requests to nlint: `types/typeOf`, `types/implements`, `types/definition`, `file/tree`,
+// `pattern/matches` (once per pattern and file; `ctx.matches` answers from the result).
 
 import {
   MessageChannel,
@@ -280,6 +281,9 @@ async function worker() {
     let flowIndex = null;
     const getFlows = () => (flowIndex ??= indexFlows(getTree(), source, params.flows));
 
+    // `ctx.matches`: pattern text -> { vars, byNode } or { error, offset }, shared by the rules.
+    const patterns = new Map();
+
     const diagnostics = [];
     const errors = [];
     // Recording pass: `ctx.types.*` records its queries instead of asking nlint.
@@ -291,7 +295,7 @@ async function worker() {
       const entry = rules.get(name);
       if (!entry) continue;
       const state = { name, entry, current: null, failed: false };
-      const ctx = makeContext(state, source, getTree, getFlows, params, diagnostics, recorded);
+      const ctx = makeContext(state, source, getTree, getFlows, params, diagnostics, recorded, patterns);
       try {
         const visitor = entry.rule.create(ctx) ?? {};
         state.visitor = visitor;
@@ -568,7 +572,7 @@ async function worker() {
     }
   }
 
-  function makeContext(state, source, getTree, getFlows, params, diagnostics, recorded) {
+  function makeContext(state, source, getTree, getFlows, params, diagnostics, recorded, patterns) {
     const entry = state.entry;
     const meta = entry.rule.meta ?? {};
     const spanOf = (target) => {
@@ -752,6 +756,38 @@ async function worker() {
           return { receiver: null, callee, name, args };
         }
         return null;
+      },
+      matches(node, pattern) {
+        asNode(node);
+        if (typeof pattern !== "string") throw new TypeError("ctx.matches: expected a pattern string");
+        let found = patterns.get(pattern);
+        if (found === undefined) {
+          const r = ask("pattern/matches", { pattern });
+          if (r.error !== undefined) {
+            found = r;
+          } else {
+            const byNode = new Map();
+            for (const [id, caps] of r.matches) byNode.set(id, caps);
+            found = { vars: r.vars, byNode };
+          }
+          patterns.set(pattern, found);
+        }
+        if (found.error !== undefined) {
+          throw new Error(`ctx.matches: invalid pattern ${JSON.stringify(pattern)} at byte ${found.offset}: ${found.error}`);
+        }
+        const caps = found.byNode.get(node.id);
+        if (caps === undefined) return null;
+        const t = tree();
+        // A code >= 0 is a node id; a negative code is token -(code + 1).
+        const element = (c) => (c >= 0 ? t.node(c) : tokenAt(t, -(c + 1)));
+        const captures = {};
+        const lists = {};
+        found.vars.forEach(([name, multi], i) => {
+          const els = caps[i].map(element);
+          if (multi) lists[name] = els;
+          else if (els.length > 0) captures[name] = els[0];
+        });
+        return { captures, lists };
       },
       flow(node) {
         if (!meta.needs?.flows) throw new Error("ctx.flow needs `meta.needs.flows: true`");

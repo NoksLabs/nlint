@@ -1,0 +1,2 @@
+// `ctx.matches` answers in the recording pass too, so the type of a capture is prefetched.
+{ "plugins": ["./plugins/t.ts"], "rules": { "t/default": "warn" } }

@@ -192,7 +192,7 @@ pub fn lint(
     settings: &Settings,
 ) -> Vec<Reported> {
     let parse = syntax_api::parse_with(source, edition, &settings.macros);
-    lint_tree(&parse, registry, settings, |_, _| Extra::default())
+    lint_tree(&parse, registry, settings, |_, _, _| Extra::default())
 }
 
 /// What the plugin rules add to a lint of one file.
@@ -207,12 +207,18 @@ pub struct Extra {
 
 /// [`lint`] over a parsed file, adding the diagnostics of `extra` (plugin rules) before
 /// directives are applied. Pattern rules also match in `parse.overlay` (macro arguments); node
-/// rules and `extra` get the main tree with the overlay spliced in, and its index.
+/// rules and `extra` get the main tree with the overlay spliced in, and its index. `extra` also
+/// gets the new ids of the main-tree and overlay nodes in that tree (`None`: nothing was
+/// spliced in, the tree is the main tree).
 pub fn lint_tree(
     parse: &syntax_api::Parse,
     registry: &Registry,
     settings: &Settings,
-    extra: impl FnOnce(&syntax_api::Tree, &syntax_api::NodeIndex) -> Extra,
+    extra: impl FnOnce(
+        &syntax_api::Tree,
+        &syntax_api::NodeIndex,
+        Option<&syntax_api::MergeMap>,
+    ) -> Extra,
 ) -> Vec<Reported> {
     let tree = &parse.tree;
     let enabled = |rule: &Rule| settings.severity(registry, &rule.meta.name) != Severity::Off;
@@ -220,10 +226,12 @@ pub fn lint_tree(
         .rules
         .iter()
         .any(|r| matches!(r.check, rules::Check::Pattern(_)) && enabled(r));
-    let merged = if needs_merge(parse, registry, &enabled) {
-        parse.overlay.merged(tree)
-    } else {
-        None
+    let (merged, merge_map) = match needs_merge(parse, registry, &enabled)
+        .then(|| parse.overlay.merged_with_map(tree))
+        .flatten()
+    {
+        Some((t, m)) => (Some(t), Some(m)),
+        None => (None, None),
     };
     let merged_index = merged.as_ref().map(syntax_api::index);
     // The main tree's index serves the pattern rules, and the node rules when nothing was merged.
@@ -288,7 +296,7 @@ pub fn lint_tree(
             parse_error,
         ));
     }
-    let extra = extra(all, all_index);
+    let extra = extra(all, all_index, merge_map.as_ref());
     raw.extend(extra.diagnostics);
     finish(tree, raw, &extra.not_run, registry, settings)
 }
@@ -409,7 +417,7 @@ pub fn lint_and_fix(
 ) -> Fixed {
     fix_loop(source, |text| {
         let parse = syntax_api::parse_with(text, edition, &settings.macros);
-        let diags = lint_tree(&parse, registry, settings, |_, _| Extra::default());
+        let diags = lint_tree(&parse, registry, settings, |_, _, _| Extra::default());
         (diags, parse.errors.len())
     })
 }

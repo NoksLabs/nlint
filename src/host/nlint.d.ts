@@ -57,6 +57,17 @@ declare module "nlint" {
     readonly text: string;
   }
 
+  /** What a pattern metavariable captured: a node, or a token inside an unparsed token tree. */
+  export type Captured = SyntaxNode | Token;
+
+  /** `ctx.matches(node, pattern)`: what the metavariables of a matching pattern captured. */
+  export interface PatternMatch {
+    /** By name, what each `$NAME` captured. */
+    readonly captures: { readonly [name: string]: Captured };
+    /** By name, what each `$$$NAME` captured, in order (commas outside token trees left out). */
+    readonly lists: { readonly [name: string]: Captured[] };
+  }
+
   /** One step of a flow. */
   export interface Step {
     /**
@@ -205,6 +216,13 @@ declare module "nlint" {
     comments(node: SyntaxNode): Token[];
     /** Receiver, name and arguments of a `MethodCallExpr` or `CallExpr`; null for others. */
     call(node: SyntaxNode): Call | null;
+    /**
+     * Whether `node` itself matches `pattern`, with what its metavariables captured, or null.
+     * The pattern language and matching are those of `patterns` in nlint.json
+     * (`$R.unwrap_or(Default::default())`, `foo($A, $$$REST)`); nodes inside parsed macro
+     * bodies match too. Throws on a pattern that does not compile.
+     */
+    matches(node: SyntaxNode, pattern: string): PatternMatch | null;
     /**
      * The maximal flow that has `node` (or the expression inside its parentheses) as a step,
      * or null. Needs `meta.needs.flows`.

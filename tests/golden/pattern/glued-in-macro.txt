@@ -1,0 +1,10 @@
+$R.unwrap_or($T::default())
+---
+fn main() {
+    let a = o.unwrap_or(Default::default());
+    assert!(o.unwrap_or(Default::default()) == 0);
+    assert_eq!(o.unwrap_or(<u8>::default()), 0);
+    let v = vec![o.unwrap_or(a::b::C::default())];
+    assert!(o.unwrap_or(Default:: default()) == 0);
+    assert!(o.unwrap_or(Default: :default()) == 0);
+}

@@ -11,7 +11,7 @@
 //! |---|---|---|
 //! | `init` | `{version, plugins: [absolute path], kinds: [PascalCase name by kind value]}` | `{host, rules: [{name, meta}], errors: [{plugin, message}]}` |
 //! | `configure` | `{rules: {name: options}}` | `null` |
-//! | `lintFile` | `{path, source, rules: [name], options: {name: options}, tree: Tree?, matches: [], flows: [Flow]?, recordTypes?}` | `{diagnostics, errors, usesNodes, typeQueries}` |
+//! | `lintFile` | `{path, source, rules: [name], options: {name: options}, tree: Tree?, flows: [Flow]?, recordTypes?}` | `{diagnostics, errors, usesNodes, typeQueries}` |
 //! | `shutdown` | `null` | `null`, then the host exits |
 //!
 //! `lintFile.options` holds the options of the file's settings (top-level `rules`, then the
@@ -20,8 +20,15 @@
 //! Requests from the host to nlint while a call is in flight, answered by the caller's
 //! callback: `types/typeOf {span}` (a string or `null`), `types/implements {span, trait}`
 //! (`"holds"`, `"notProven"`, `"invalid"` or `"unknown"`), `types/definition {span}`
-//! (`{path, file, start, end}` or `null`) and `file/tree {}` (a `Tree`, used when `lintFile`
-//! was sent without one).
+//! (`{path, file, start, end}` or `null`), `file/tree {}` (a `Tree`, used when `lintFile`
+//! was sent without one) and `pattern/matches {pattern}`.
+//!
+//! `pattern/matches` serves `ctx.matches`: the host asks once per pattern and file and answers
+//! later calls from the result. The pattern is matched as a rule of `patterns` in `nlint.json`
+//! (main tree and macro overlay, the file's `macros`). The result is `{vars: [[name, multi]],
+//! matches: [[node, [[code, ...] per var]]]}`, with node ids of the `Tree` the host walks; a
+//! code `>= 0` is a node id, a negative code is token `-(code + 1)`. A pattern that does not
+//! compile gives `{error, offset}` (a byte offset into the pattern).
 //!
 //! A `Tree` is the [`crate::syntax::Tree`] columns as base64 of little-endian arrays:
 //! `{kind (u16), parent, firstTok, lastTok, subtreeEnd, tokStart (u32), tokKind (u16), sigTok
@@ -32,7 +39,6 @@
 //! little-endian `u32`s, flow after flow: `root, subject, stepCount`, then `kind, node` per step,
 //! with node ids of that tree and kind codes 0 method, 1 path, 2 call, 3 try, 4 await. The host
 //! reads names, callees, arguments and spans from the tree, as [`crate::flow`] defines them.
-//! `matches` is reserved and sent empty.
 //!
 //! The host exits when its stdin closes, so it never outlives nlint, and [`Host`]'s `Drop`
 //! closes stdin and kills the child if it does not exit promptly.

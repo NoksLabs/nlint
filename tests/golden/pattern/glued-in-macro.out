@@ -1,0 +1,17 @@
+pattern `$R.unwrap_or($T::default())`: expression, METHOD_CALL_EXPR
+2:13-2:44 main METHOD_CALL_EXPR `o.unwrap_or(Default::default())`
+  $R = `o`
+  $T = `Default`
+3:13-3:44 overlay assert! METHOD_CALL_EXPR `o.unwrap_or(Default::default())`
+  $R = `o`
+  $T = `Default`
+4:16-4:44 overlay assert_eq! METHOD_CALL_EXPR `o.unwrap_or(<u8>::default())`
+  $R = `o`
+  $T = `<u8>`
+5:18-5:49 overlay vec! METHOD_CALL_EXPR `o.unwrap_or(a::b::C::default())`
+  $R = `o`
+  $T = `a::b::C`
+6:13-6:45 overlay assert! METHOD_CALL_EXPR `o.unwrap_or(Default:: default())`
+  $R = `o`
+  $T = `Default`
+5 matches

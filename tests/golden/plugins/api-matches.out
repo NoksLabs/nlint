@@ -1,0 +1,23 @@
+$ nlint check
+src/lib.rs:2:13: warning[local/default]: pattern: `o`
+src/lib.rs:2:13: warning[m/default]: plugin: `o`
+src/lib.rs:3:13: warning[local/default]: pattern: `o`
+src/lib.rs:3:13: warning[m/default]: plugin: `o`
+src/lib.rs:7:13: warning[local/default]: pattern: `o`
+src/lib.rs:7:13: warning[m/default]: plugin: `o`
+src/lib.rs:8:23: warning[local/default]: pattern: `o`
+src/lib.rs:8:23: warning[m/default]: plugin: `o`
+src/lib.rs:10:36: warning[local/default]: pattern: `o`
+src/lib.rs:10:36: warning[m/default]: plugin: `o`
+src/lib.rs:11:27: warning[local/default]: pattern: `o`
+src/lib.rs:11:27: warning[m/default]: plugin: `o`
+src/lib.rs:12:29: warning[local/default]: pattern: `o`
+src/lib.rs:12:29: warning[m/default]: plugin: `o`
+src/lib.rs:13:5: warning[local/default]: pattern: `o`
+src/lib.rs:13:5: warning[m/default]: plugin: `o`
+src/lib.rs:13:5: warning[m/stmt]: the statement itself: null
+src/lib.rs:15:5: warning[m/list]: A=`1` REST=[]
+src/lib.rs:16:5: warning[m/list]: A=`1` REST=[Literal`2` PathExpr`three`]
+src/lib.rs:18:5: warning[m/tokens]: A=Ident`x` (token) B=IntNumber`1` (token)
+20 problems (0 errors, 20 warnings)
+exit: 0

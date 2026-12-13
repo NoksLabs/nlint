@@ -1,0 +1,10 @@
+// The same pattern as a pattern rule and through `ctx.matches`: both report the same nodes,
+// including inside parsed macro bodies (std and configured shapes).
+{
+  "plugins": ["./plugins/m.ts"],
+  "macros": { "logArgs": ["log::info"], "json": ["serde_json::json"], "holes": ["html"] },
+  "rules": { "m/default": "warn", "m/list": "warn", "m/tokens": "warn", "m/stmt": "warn" },
+  "patterns": [
+    { "id": "local/default", "pattern": "$R.unwrap_or(Default::default())", "message": "pattern: `$R`" }
+  ]
+}

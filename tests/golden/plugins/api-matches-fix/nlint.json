@@ -1,0 +1,2 @@
+// A fix built from a capture, as in docs/plugins.md, also for rustfmt's multi-line form.
+{ "plugins": ["./plugins/d.ts"], "rules": { "d/default": "warn" } }

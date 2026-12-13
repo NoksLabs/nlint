@@ -11,8 +11,10 @@
 //! ignored on both sides, every other node and token of the pattern must match, tokens compare
 //! by text, and a metavariable used twice must capture the same tokens both times. Commas
 //! outside token trees are ignored too, so `foo($A)` matches rustfmt's multi-line `foo(\n a,\n)`
-//! and `foo($A, $$$REST)` matches `foo(1)`. A match is reported from the node's first
-//! significant token (after the comments and doc comments an item owns).
+//! and `foo($A, $$$REST)` matches `foo(1)`. A glued operator (`::`, `->`, `>>`) matches its
+//! one-character pieces, which is how the overlay nodes of a macro body see it. A match is
+//! reported from the node's first significant token (after the comments and doc comments an
+//! item owns).
 //!
 //! Rules combine a `pattern` and/or a `kind` with the relations `inside`, `has` and `not`
 //! (ast-grep semantics, `stopBy: "neighbor" | "end" | <rule>`, default `neighbor`). Matching
@@ -184,6 +186,19 @@ impl Pattern {
             }
         }
         names
+    }
+
+    /// Metavariable names and whether each is a `$$$` list, in order of first appearance.
+    pub fn metavariable_kinds(&self) -> Vec<(String, bool)> {
+        let mut out: Vec<(String, bool)> = Vec::new();
+        for m in self.meta_tok.iter().flatten() {
+            if let Some(n) = &m.name
+                && !out.iter().any(|(o, _)| o == n)
+            {
+                out.push((n.clone(), m.multi));
+            }
+        }
+        out
     }
 }
 

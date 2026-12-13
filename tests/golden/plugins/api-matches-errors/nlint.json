@@ -1,0 +1,5 @@
+// An invalid pattern and a span in place of a node throw.
+{
+  "plugins": ["./plugins/e.ts"],
+  "rules": { "e/invalid": "warn", "e/span": "warn" }
+}

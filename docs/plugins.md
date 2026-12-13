@@ -236,6 +236,7 @@ defineRule({
 | `ctx.closest(node, kind)` | `node` itself or its nearest ancestor of `kind`, or `null`. |
 | `ctx.ofKind(kind)` | Every node of a kind in the file, in tree order: source order, except for `TokenTree` (see [Macros](#macros)). |
 | `ctx.call(node)` | `{ receiver, callee, name, args }` of a `MethodCallExpr` or `CallExpr`, else `null` (below). |
+| `ctx.matches(node, pattern)` | `{ captures, lists }` when `node` matches a pattern such as `$R.unwrap_or($D)`, else `null` (below). |
 | `ctx.tokens(node)` | The node's tokens from `fullStart`, whitespace and comments included (below). |
 | `ctx.comments(node)` | The comments right before the node (below). |
 | `ctx.flow(node)` | The call chain that `node` is a step of, for rules with `meta.needs.flows` (below). |
@@ -257,6 +258,32 @@ The tree has no field names, so `ctx.call` names the parts of a call:
 | `(make())(2, 3)` | `null` | the `ParenExpr` | `null` | `[2, 3]` |
 
 `Some(x)` and other tuple constructors are `CallExpr`s too, so `ctx.call` returns `name: "Some"` for them.
+
+### Patterns in rules
+
+`ctx.matches(node, pattern)` matches `node` against a pattern, with the same language and matcher as the
+[pattern rules](#before-writing-a-plugin-rule) of `nlint.json`. It returns `null` when the node does not match.
+Otherwise it returns what the metavariables captured: `captures.X` for each `$X`, and `lists.X`, an array, for
+each `$$$X`.
+
+```ts
+CallExpr(node) {
+  const m = ctx.matches(node, "spawn($F, $$$REST)");
+  if (m && m.lists.REST.length > 0) {
+    ctx.report({ node: m.captures.F, message: `spawn of ${ctx.text(m.captures.F)} with extra arguments` });
+  }
+},
+```
+
+- The node itself must match: an `ExprStmt` that holds a matching call does not.
+- Whitespace, comments and commas outside macro token trees are ignored, so rustfmt's multi-line form of a call
+  matches too.
+- Nodes inside parsed macro bodies match, as in the tree (see [Macros](#macros)). In a macro that nlint does not
+  parse, the body is a `TokenTree`. A metavariable there captures a token (`{ kind, text, start, end }`) rather
+  than a node. `ctx.text` takes both.
+- A pattern that does not compile throws, and the rule reports a `plugin-error`.
+- Each pattern is matched against the whole file once, the first time a rule uses it in that file. Later calls are
+  lookups.
 
 ### Tokens and comments
 
@@ -381,19 +408,21 @@ Set `meta.fixable: "fix"` and pass `fix` in the report. `nlint fix` (or `nlint c
   create(ctx) {
     return {
       MethodCallExpr(node) {
-        const text = ctx.text(node);
-        if (!text.endsWith(".unwrap_or(Default::default())")) return;
+        const m = ctx.matches(node, "$R.unwrap_or(Default::default())");
+        if (!m) return;
         ctx.report({
           node,
           messageId: "found",
-          fix: (fixer) =>
-            fixer.replace(node, text.replace(/\.unwrap_or\(Default::default\(\)\)$/, ".unwrap_or_default()")),
+          fix: (fixer) => fixer.replace(node, `${ctx.text(m.captures.R)}.unwrap_or_default()`),
         });
       },
     };
   },
 }),
 ```
+
+The pattern also matches the multi-line form rustfmt writes for a long receiver, with a trailing comma after
+`Default::default()`, and calls inside `assert!` or `vec!`.
 
 The fixer has `replace`, `insertBefore`, `insertAfter`, `remove` and `replaceSteps`. A fix may return one edit
 or a list.
@@ -765,4 +794,5 @@ not in its branches: the search upwards stops at a block whose parent is an `IF_
 A case this cannot express, such as "in the left operand of a `BIN_EXPR`" when both sides have the same kind, needs
 a TypeScript rule with `ctx.children`.
 
-Use a TypeScript rule when you need logic: options, counting, comparing nodes, types or fixes.
+Use a TypeScript rule when you need logic: options, counting, comparing nodes, types or fixes. A TypeScript rule
+can still use a pattern with `ctx.matches` (see [Patterns in rules](#patterns-in-rules)).

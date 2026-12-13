@@ -1,0 +1,5 @@
+$ nlint check
+src/lib.rs:1:10: error[plugin-error]: rule `e/invalid` threw: Error: ctx.matches: invalid pattern "foo(" at byte 4: not a Rust expression, statement, item or type: expected R_PAREN (e.ts:10:17)
+src/lib.rs:1:10: error[plugin-error]: rule `e/span` threw: TypeError: expected a syntax node (e.ts:19:17)
+2 problems (2 errors, 0 warnings)
+exit: 1

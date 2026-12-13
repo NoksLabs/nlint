@@ -188,6 +188,14 @@ pub struct MacroArgs {
     pub root: NodeId,
 }
 
+/// Where the nodes of the main tree and the overlay are in [`Overlay::merged_with_map`]'s tree:
+/// `main[id]` and `overlay[id]` are new node ids.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MergeMap {
+    pub main: Vec<u32>,
+    pub overlay: Vec<u32>,
+}
+
 /// Side tree of parsed macro arguments. Node ids index this overlay, not the main tree; token
 /// indices index the main tree.
 #[derive(Clone, Debug, Default)]
@@ -272,6 +280,11 @@ impl Overlay {
     /// The nodes between two insertion points keep their order, so they are copied in bulk;
     /// one pass then maps the parent ids and one backwards pass recomputes the subtree ends.
     pub fn merged(&self, main: &Tree) -> Option<Tree> {
+        self.merged_with_map(main).map(|(tree, _)| tree)
+    }
+
+    /// [`Overlay::merged`] and the new id of every main-tree and overlay node.
+    pub fn merged_with_map(&self, main: &Tree) -> Option<(Tree, MergeMap)> {
         if self.macros.is_empty() || main.node_kind.is_empty() {
             return None;
         }
@@ -413,7 +426,13 @@ impl Overlay {
                 out.node_subtree_end[p] = out.node_subtree_end[i];
             }
         }
-        Some(out)
+        Some((
+            out,
+            MergeMap {
+                main: new_main,
+                overlay: new_overlay,
+            },
+        ))
     }
 
     /// The macro name of an overlaid call (the last path segment).
