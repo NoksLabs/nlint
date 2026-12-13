@@ -31,7 +31,7 @@ Local reference sources, under `~/.local/share`:
 | rust-analyzer | `rust-lang/rust/src/tools/rust-analyzer` | Parser and grammar ports, syntax kinds, LSP extensions (`crates/rust-analyzer/src/lsp/ext.rs`), hover and type queries |
 | oxc / oxlint | `Vite/oxc` (`apps/oxlint/src-js`) | Plugin API shape (`definePlugin`, `defineRule`, context, visitors) |
 | Effect language service | `Effect-TS/tsgo` | The flow model (`internal/typeparser/piping_flow.go`) |
-| Builder-style UI frameworks | `anomalyco/rune`, `zed-industries/zed` (`crates/gpui`), `expo/exact` | Framework APIs that example rules and docs refer to; real code for corpus runs (read only) |
+| Large Rust codebases | Any local clones of large public Rust projects | Real code for corpus runs (read only), and the APIs that example rules refer to |
 
 Rules:
 
