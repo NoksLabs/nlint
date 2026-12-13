@@ -1,0 +1,14 @@
+pattern `$X.unwrap()`: expression, METHOD_CALL_EXPR
+inside (stopBy rule):
+  kind IF_EXPR
+  stop at:
+    kind BLOCK_EXPR
+    inside (stopBy neighbor):
+      kind IF_EXPR
+2:8-2:18 main METHOD_CALL_EXPR `a.unwrap()`
+  $X = `a`
+7:15-7:25 main METHOD_CALL_EXPR `d.unwrap()`
+  $X = `d`
+9:15-9:25 main METHOD_CALL_EXPR `e.unwrap()`
+  $X = `e`
+3 matches

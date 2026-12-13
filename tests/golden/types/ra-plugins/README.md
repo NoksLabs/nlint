@@ -18,3 +18,23 @@ receivers inside `assert!`, `println!`, `vec!` and `assert_eq!` arguments too.
 `task-handle` checks `ctx.types.definition`: a rule reports a `spawn(...)` call that is a statement of its own
 only when its type is defined at `handles::exec::task::Task`, not for another type named `Task`, nor for a
 tuple, array or closure that contains a `Task`.
+`flow-types` checks typed flows: a rule with `needs: { flows: true, types: true }` reports `map` then `unwrap`
+only when the input of `map` is an `Option` (by `ctx.types.definition`), in the method and the path spelling and
+inside `assert!` and `vec![...]` (where the input of `map` is the call `opt.or(None)`); not for a slice
+iterator nor a user type with its own `map`.
+`implements` checks `ctx.types.implements` for `Clone` on the argument of each `check(...)` call: references
+and elided lifetimes (`&str`, `&mut Vec<u8>`, `Iter<'_, u8>`), a named lifetime, `HashMap` (whose displayed
+`RandomState` is not in scope), a type the file does not import (`Duration`) and a closure, which stay
+`invalid`.
+`fix-passes` checks that type-aware fixes land in one `nlint fix` run: in `o.unwrap().unwrap()` the two fixes
+overlap, so the outer one is made in the second pass, where rust-analyzer must answer about the text of that
+pass, not the file on disk.
+`sorted-targets` checks `ctx.types.definition` inside `assert!` arguments, where the answer comes from a
+position hover whose go-to-type targets rust-analyzer sorts by path: the crate is named `abc`, so `abc::Task`
+comes before `core::option::Option` for an `Option<Task>`, and the target must still be the outer type
+(`core::option::Option`), not the first one listed. For `Option<other::Option>` both targets are named
+`Option`, which is ambiguous there, so there is no definition.
+`macro-calls` checks types of calls inside macro arguments, asked by position over a parenthesis of the call's
+argument list and confirmed with a selection range: `v.first()`, `first(v)`, `v.iter().max().copied()` and
+`Some(name.len())` are answered; `name.parse::<u8>().ok()` (a turbofish) and `Option::Some(1u8)` (a
+path-qualified callee) stay unknown, because the call's extent cannot be confirmed.

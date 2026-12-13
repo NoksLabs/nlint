@@ -9,7 +9,7 @@ flow 2:16 `fetch(path).await?.text().await?`
 flow 3:13 `body.trim().parse::<u32>()?`
   subject `body` 119..123
   method `trim` () 124..130
-  method `parse` () 131..145
+  method `parse` types `::<u32>` () 131..145
   try `?` () 145..146
 flow 4:20 `load(path)?`
   subject `path` 172..176

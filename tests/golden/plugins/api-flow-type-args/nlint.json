@@ -1,0 +1,5 @@
+// `Step.typeArgs`: the turbofish of the method or function name, also inside macro arguments.
+{
+  "plugins": ["./types.ts"],
+  "rules": { "types/turbofish": "warn" }
+}

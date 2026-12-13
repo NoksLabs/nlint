@@ -1,0 +1,21 @@
+flow 3:5 `it.collect::<Vec<u8>>()`
+  subject `it` 111..113
+  method `collect` types `::<Vec<u8>>` () 114..134
+flow 4:5 `s.parse::<u32>()?.pow(2)`
+  subject `s` 140..141
+  method `parse` types `::<u32>` () 142..156
+  try `?` () 156..157
+  method `pow` (`2`) 158..164
+flow 5:5 `Iterator::map::<u8, _>(it, f).sum::<u8>()`
+  subject `it` 193..195
+  path `Iterator::map::<u8, _>` types `::<u8, _>` (`f`) 170..199
+  method `sum` types `::<u8>` () 200..211
+flow 6:5 `size_of_val::<u8>(x)`
+  subject `x` 235..236
+  call `size_of_val::<u8>` types `::<u8>` () 217..237
+flow 11:5 `Vec::<u8>::len(&v)`
+  subject `v` 365..366
+  path `Vec::<u8>::len` () 349..367
+flow 12:5 `it.count()`
+  subject `it` 373..375
+  method `count` () 376..383

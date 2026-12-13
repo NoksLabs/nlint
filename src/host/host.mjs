@@ -415,12 +415,28 @@ async function worker() {
   }
 
   const STEP_KINDS = ["method", "path", "call", "try", "await"];
+  // Expressions that can be a method receiver as written (postfix precedence or unambiguous;
+  // rust-analyzer's `crates/syntax/src/ast/prec.rs`). Others are wrapped in parentheses.
+  const RECEIVER_KINDS = new Set([
+    "PathExpr",
+    "Literal",
+    "ParenExpr",
+    "MacroExpr",
+    "TupleExpr",
+    "ArrayExpr",
+    "CallExpr",
+    "MethodCallExpr",
+    "FieldExpr",
+    "IndexExpr",
+    "TryExpr",
+    "AwaitExpr",
+  ]);
 
   /**
    * Flows over tree `t` from the wire form (see `src/host/mod.rs`): `u32`s, flow after flow,
-   * `root, subject, stepCount`, then `kind, node` per step. Names, callees, arguments and spans
-   * are read from the tree as `src/flow/mod.rs` defines them. Flow objects are built when first
-   * asked for: `byRoot(id)` and `byStep(id)` return the flow or undefined.
+   * `root, subject, stepCount`, then `kind, node` per step. Names, callees, arguments, type
+   * arguments and spans are read from the tree as `src/flow/mod.rs` defines them. Flow objects
+   * are built when first asked for: `byRoot(id)` and `byStep(id)` return the flow or undefined.
    */
   function indexFlows(t, source, wire) {
     const words = wire ? new Uint32Array(wire instanceof ArrayBuffer ? wire : Buffer.from(wire, "base64").buffer) : new Uint32Array(0);
@@ -443,6 +459,7 @@ async function worker() {
       segment: kind("PathSegment"),
       question: kind("Question"),
       dot: kind("Dot"),
+      genericArgList: kind("GenericArgList"),
     };
     const firstChild = (id, k) => {
       for (let c = id + 1; c < t.subtreeEnd[id]; c = t.subtreeEnd[c]) if (k === undefined || t.kind[c] === k) return c;
@@ -454,6 +471,7 @@ async function worker() {
       for (let c = id + 1; c < t.subtreeEnd[id]; c = t.subtreeEnd[c]) out.push(t.node(c));
       return out;
     };
+    const nodeOrNull = (id) => (id < 0 ? null : t.node(id));
     const tokEnd = (i) => (i + 1 < t.tokStart.length ? t.tokStart[i + 1] : t.sourceLen);
     // The full range of a node, from its first token (as `Tree::range`).
     const startOf = (id) => t.tokStart[t.firstTok[id]];
@@ -467,7 +485,8 @@ async function worker() {
         const start = startOf(name);
         const callee = text(start, endOf(name));
         const args = childNodes(firstChild(id, K.argList));
-        return { kind: kindName, name: callee, callee, node, args, span: { start, end: endOf(id) } };
+        const typeArgs = nodeOrNull(firstChild(id, K.genericArgList));
+        return { kind: kindName, name: callee, callee, node, args, typeArgs, span: { start, end: endOf(id) } };
       }
       if (kindName === "path" || kindName === "call") {
         const callee = firstChild(id);
@@ -480,6 +499,8 @@ async function worker() {
           callee: text(startOf(callee), endOf(callee)),
           node,
           args,
+          // The turbofish of the last segment; `Vec::<u8>::len` has none (it is the qualifier's).
+          typeArgs: nodeOrNull(firstChild(segment, K.genericArgList)),
           span: { start: startOf(id), end: endOf(id) },
         };
       }
@@ -489,7 +510,15 @@ async function worker() {
       const input = firstChild(id);
       let tok = t.lastTok[id];
       while (tok > t.lastTok[input] && t.tokKind[tok] !== want) tok--;
-      return { kind: kindName, name, callee: name, node, args: [], span: { start: t.tokStart[tok], end: endOf(id) } };
+      return {
+        kind: kindName,
+        name,
+        callee: name,
+        node,
+        args: [],
+        typeArgs: null,
+        span: { start: t.tokStart[tok], end: endOf(id) },
+      };
     };
     const flowAt = (at) => {
       if (at === 0) return undefined;
@@ -564,6 +593,7 @@ async function worker() {
       insertBefore: (t, text) => ({ span: { start: spanOf(t).start, end: spanOf(t).start }, text: String(text) }),
       insertAfter: (t, text) => ({ span: { start: spanOf(t).end, end: spanOf(t).end }, text: String(text) }),
       remove: (t) => ({ span: spanOf(t), text: "" }),
+      replaceSteps: (flow, start, count, text) => replaceSteps(flow, start, count, String(text)),
     };
     const edits = (fix) => {
       let r = typeof fix === "function" ? fix(fixer) : fix;
@@ -603,6 +633,32 @@ async function worker() {
       return { kind, text: source.toString("utf8", start, end), start, end };
     };
     const textOf = (node) => source.toString("utf8", node.start, node.end);
+    // `fixer.replaceSteps`: the input of the first replaced step, as written, followed by `text`,
+    // in place of the last replaced step's node. Steps after the range contain that node, so
+    // they stay as they are.
+    function replaceSteps(flow, start, count, text) {
+      const steps = flow?.steps;
+      if (!Array.isArray(steps)) throw new TypeError("replaceSteps: expected a flow");
+      const n = steps.length;
+      if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 1 || start + count > n) {
+        throw new RangeError(`replaceSteps: steps ${start}..${start + count} are out of range for a flow of ${n} steps`);
+      }
+      const first = steps[start];
+      const last = steps[start + count - 1];
+      const t = tree();
+      const kids = childrenOf(t, first.node);
+      let input;
+      let wrap = false;
+      if (first.kind === "path" || first.kind === "call") {
+        input = childrenOf(t, kids.find((c) => c.kind === "ArgList"))[0];
+        // The input becomes a receiver: below postfix precedence it needs parentheses.
+        wrap = !RECEIVER_KINDS.has(input.kind);
+      } else {
+        input = kids.find((c) => c.kind !== "Attr");
+      }
+      const written = textOf(input);
+      return { span: spanOf(last.node), text: (wrap ? `(${written})` : written) + text };
+    }
     return {
       id: state.name,
       path: params.path,

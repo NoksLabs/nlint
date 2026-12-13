@@ -1,0 +1,5 @@
+// The host reads steps from the same wire as the Rust flow model: `&` looked through, module calls.
+{
+  "plugins": ["./steps.ts"],
+  "rules": { "steps/dump": "warn" }
+}

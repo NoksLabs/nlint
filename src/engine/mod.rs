@@ -171,7 +171,7 @@ pub struct Settings {
     pub severities: Arc<HashMap<String, Severity>>,
     /// Options by rule name, from `["warn", options]` settings.
     pub options: Arc<HashMap<String, crate::json::Value>>,
-    /// `macros.exprArgs` from `nlint.json`: overlaid like the std macros.
+    /// `macros` from `nlint.json` (by body shape): overlaid like the std macros.
     pub macros: Arc<crate::syntax::MacroPaths>,
     /// The severity of every rule of a registry, by position in [`Registry::rules`], filled
     /// on first use. Shared by the clones, so it is computed once per distinct settings.

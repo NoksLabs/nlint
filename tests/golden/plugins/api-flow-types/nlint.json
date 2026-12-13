@@ -1,0 +1,5 @@
+// A rule with both needs asks the type of a step's input and of the step itself.
+{
+  "plugins": ["./typed.ts"],
+  "rules": { "typed/map-unwrap": "warn" }
+}

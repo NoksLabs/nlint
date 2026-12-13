@@ -131,36 +131,70 @@ use `ctx.comments(node)`.
 
 ### Macros
 
-Macro arguments are token trees for the parser. nlint parses the arguments of these macros a second time, as
-expressions, and hangs the result under the `MacroCall` as its last child:
+A macro's body is a token tree for the parser. nlint parses the bodies of known macros a second time and
+hangs the result under the `MacroCall` as its last child. Known macros are:
 
 - `assert!`, `assert_eq!`, `assert_ne!`, their `debug_` forms, `dbg!`, `print!`, `println!`, `eprint!`,
   `eprintln!`, `format!`, `format_args!`, `write!`, `writeln!`, `panic!`, `todo!`, `unimplemented!`,
-  `unreachable!` (an argument list), `vec!` (an array) and `matches!`, written bare or with a `std::`,
-  `core::` or `alloc::` prefix;
-- the macros listed under `macros.exprArgs` in `nlint.json`, parsed as an argument list:
+  `unreachable!` (an argument list), `vec!` (an array), `matches!` and `thread_local!` (items), written bare
+  or with a `std::`, `core::` or `alloc::` prefix;
+- the macros listed under `macros` in `nlint.json`, by the shape of their body:
 
 ```jsonc
-"macros": { "exprArgs": ["log::info", "log::warn", "tracing::debug"] }
+"macros": {
+  "exprArgs": ["anyhow::anyhow", "anyhow::bail"],
+  "logArgs": ["log::info", "log::warn", "tracing::debug", "tracing::info_span"],
+  "json": ["serde_json::json"],
+  "message": ["objc2::msg_send"],
+  "items": ["my_crate::declare"],
+  "stmts": ["scopeguard::defer"],
+  "holes": ["html"]
+}
 ```
+
+| Key | Body | Example | Nodes |
+| --- | --- | --- | --- |
+| `exprArgs` | A list of expressions | `bail!("no {}", x.name())` | `ArgList`; `name = value` is a `FormatArgsArg` |
+| `logArgs` | Expressions plus `label: expr`, `key = value`, `?x`, `%x`, `;` | `info!(target: "db", id = ?id, "took {}", t.elapsed())` | `ArgList`; `label: expr` is a `RecordExprField` (`NameRef`, value), `key = value`, `key:? = value` and `key:%` are a `FormatArgsArg` (key: a `Name`, `a.b.c` included, or a `Literal`); a `?` or `%` sigil is a token before its expression |
+| `json` | One JSON-like value | `json!({ "id": id.unwrap(), "tags": [a, null] })` | `ArgList` holding the value; `{..}` is a `RecordExprFieldList` of `RecordExprField`s (key expression, value), `[..]` an `ArrayExpr`, `null` a `Literal` |
+| `message` | A receiver, then selector parts | `msg_send![view, setFrame: rect, display: true]` | `ArgList`; `part: arg` is a `RecordExprField`, a selector without arguments a `NameRef`; commas between parts are optional |
+| `items` | Items | `declare! { struct S; fn f() {} }` | `MacroItems` holding the items |
+| `stmts` | The statements of a block | `defer! { let g = lock.lock(); drop(g) }` | `MacroStmts` holding the statements |
+| `holes` | Any tokens with `{ expr }` groups | `html! { <p class={cls()}>{ name.to_string() }</p> }` | `TokenTree` holding the body's tokens, and a `BlockExpr` for each outermost `{ .. }` group that parses as a block |
 
 A configured path matches the call written with any ending of it: `log::info` matches `info!(...)`,
 `log::info!(...)` and `::log::info!(...)`, but not `other::info!(...)`. Paths are not resolved, so `info!`
-matches whichever `info` macro is in scope.
+matches whichever `info` macro is in scope, and one call can match paths under several keys (or the same path
+can be listed under several keys). Then the shapes are tried in the order of the table above and the first
+one that parses the whole body wins. The std list comes first and cannot be overridden.
 
 Visitors, `ctx.ofKind`, flows, built-in rules and pattern rules all see those nodes. Their spans are real
-source spans, so reports inside `assert!(x.unwrap() > 0)` land on `x.unwrap()`. The limits:
+source spans, so reports inside `assert!(x.unwrap() > 0)` land on `x.unwrap()`. Pattern rules are parsed with
+the same shapes, so `json!({ $$$A, "id": $V, $$$B })` and `log::info!(target: $T, $$$A)` match. The limits:
 
-- Any other macro's arguments stay a `TokenTree`: there is no expansion, and `macro_rules!` bodies are
-  never parsed as code.
-- Arguments that do not parse as an argument list get no second parse: `log::info!(target: "db", "...")`,
-  or tracing's `?x` and `%x` field sigils.
+- Any other macro's body stays a `TokenTree`: there is no expansion, and `macro_rules!` bodies are never
+  parsed as code. A body that no tried shape parses gets no second parse, silently.
+- A body that parses under a listed shape is trusted: nlint does not check that the macro reads it that way.
+- `logArgs`: tracing's braced field groups (`info!({ a = 1 }, "msg")`) are not parsed, and log's `key:err`
+  without `= value` reads as `label: expr` (it cannot be told from `target: SOME_CONST` without resolving
+  names).
+- `items` and `stmts` follow the Rust grammar: `thread_local!(static X: u8 = 1)` without the final `;` gets no
+  second parse. With `(` or `[` delimiters, a final expression without `;` in `stmts` is an `ExprStmt`; with
+  `{` it is a direct child, as in a block.
+- `holes`: only `{ .. }` groups that parse as a block are seen; any other group is skipped silently, and the
+  groups nested in it are tried. Other splices (such as parenthesised ones) are not seen.
+- Not supported: `select!` arms as such, `sql!`, `bitflags!`, `cfg_if!` conditions, selector lists such as
+  `sel!(a:b:)`, wildcard macro paths.
+- In a `holes` macro call the second parse is itself a `TokenTree` covering the same tokens as the call's own,
+  so the call has two `TokenTree` children.
+- `null` in a `json` body is a `Literal` whose only token is an identifier.
 - Inside a second parse, a nested macro call has its own `TokenTree` node as well as the main tree's, so a
   `TokenTree` visitor can see the same brackets twice, and `ctx.ofKind("TokenTree")` lists the second copy
   after the main tree's token trees that follow it in the source. Every other kind is in source order.
 - Type questions about these nodes answer only for a variable, parameter, `const` or `static` (a single name
-  or path, such as `x` in `assert!(x.unwrap() > 0)`); any other expression inside macro arguments, such as
-  `x.unwrap()` itself, is `null` / `"unknown"`. See [Type-aware rules](#type-aware-rules).
+  or path, such as `x` in `assert!(x.unwrap() > 0)`) and for function and method calls whose callee or
+  receiver has no `::` (such as `v.first()` in `assert!(v.first().unwrap() > &0)`); any other expression
+  inside a macro body is `null` / `"unknown"`. See [Type-aware rules](#type-aware-rules).
 
 ## The rule API
 
@@ -257,13 +291,33 @@ nlint normalises the spellings, so `x.iter().map(f)`, `Iterator::map(x.iter(), f
 all subject `x` with steps `iter`, `map`. A step is
 
 ```ts
-{ kind: "method" | "path" | "call" | "try" | "await", name, callee, node, args, span }
+{ kind: "method" | "path" | "call" | "try" | "await", name, callee, node, args, typeArgs, span }
 ```
 
 `name` is the method or function name (`?` and `await` for those operators), `callee` is the callee as
 written (`Iterator::map`), `node` is the step's expression, `args` are the arguments other than the input,
-and `span` runs from the method name to the end of the call (`on_press(open)`), which is a good place to
-report. A flow is `{ subject, steps, node }`, where `node` is the outermost expression.
+`typeArgs` is the turbofish of the method or function name (the `GenericArgList` `::<Vec<u8>>` in
+`it.collect::<Vec<u8>>()`, or `null`; in `Vec::<u8>::len(&v)` the type arguments belong to the type, so it is
+`null`), and `span` runs from the method name to the end of the call (`on_press(open)`), which is a good place
+to report. A flow is `{ subject, steps, node }`, where `node` is the outermost expression.
+
+The kinds:
+
+- `method` is `x.f(a)`; the receiver is the input.
+- `path` is a call through a type or trait: `T::f(x, a)`, `Self::f(x)`, `<T as Trait>::f(x)`, `u8::from(x)`.
+  Whether the qualifier names a type is decided by naming convention: its last segment is `Self`, a `<T>`
+  anchor, a primitive type or starts with an upper-case letter.
+- `call` is a free function: `f(x, a)`, and also `mem::drop(x)` or `crate::util::f(x)`, whose qualifier names
+  a module. So `drop(x)` and `std::mem::drop(x)` are the same kind, whatever the file imports.
+- `try` is `x?` and `await` is `x.await`.
+
+For `path` and `call` the first argument is the input, for every function: `T::new(a, b)` and `max(a, b)` are
+steps with input `a`, though `a` may not be "the value". A rule about method chains should check
+`kind === "method"`, or stop at the first step of another kind.
+
+`&`, `&mut`, `&raw` and `*` on an input are looked through, as parentheses are: `Vec::len(&x.clone())` is one
+flow with subject `x` and steps `clone`, `len`, and `Vec::len(&v)` has subject `v`. `-x` and `!x` compute a new
+value, so they end a flow.
 
 Two ways to get flows, both needing `meta.needs.flows: true`:
 
@@ -273,8 +327,8 @@ Two ways to get flows, both needing `meta.needs.flows: true`:
   chain.
 
 What is not a step: closures (they are arguments, and chains inside them are separate flows), calls of
-upper-case names such as `Some(x)` and `Wrapper(x)`, and calls without arguments (`button()` is the
-subject). A plain call with arguments is a step whose input is its first argument, so `icon("x").on_press(f)`
+upper-case names such as `Some(x)` and `Wrapper(x)` (read as constructors, which also catches FFI functions
+named in CamelCase, such as `CloseHandle(h)`), and calls without arguments (`button()` is the subject). A plain call with arguments is a step whose input is its first argument, so `icon("x").on_press(f)`
 has subject `"x"` and steps `icon`, `on_press`.
 
 ### Reporting
@@ -341,7 +395,46 @@ Set `meta.fixable: "fix"` and pass `fix` in the report. `nlint fix` (or `nlint c
 }),
 ```
 
-The fixer has `replace`, `insertBefore`, `insertAfter` and `remove`. A fix may return one edit or a list.
+The fixer has `replace`, `insertBefore`, `insertAfter`, `remove` and `replaceSteps`. A fix may return one edit
+or a list.
+
+`fixer.replaceSteps(flow, start, count, text)` replaces `count` consecutive steps of a flow, from index
+`start`, with `text`: a method-chain suffix such as `".map_or(0, f)"`, or `""` to remove the steps. The input of
+the first replaced step is kept as written, and put in parentheses when it becomes a receiver that needs them,
+so `Option::map(-x, f).unwrap_or(0)` becomes `(-x).map_or(0, f)`, not `-x.map_or(0, f)`. Steps after the range
+are left as they are. It throws a `RangeError` when the steps are out of range.
+
+```ts
+"map-or": defineRule({
+  meta: { group: "style", fixable: "fix", needs: { flows: true } },
+  create(ctx) {
+    return {
+      Flow(flow) {
+        flow.steps.forEach((s, i) => {
+          const next = flow.steps[i + 1];
+          if (s.name !== "map" || next?.name !== "unwrap_or") return;
+          // The replacement is a method call: skip free functions named `map`.
+          if (s.kind === "call" || next.kind === "call") return;
+          const [f] = s.args;
+          const [d] = next.args;
+          if (!f || !d) return;
+          ctx.report({
+            node: s.span,
+            message: "use `map_or`",
+            fix: (fixer) => fixer.replaceSteps(flow, i, 2, `.map_or(${ctx.text(d)}, ${ctx.text(f)})`),
+          });
+        });
+      },
+    };
+  },
+}),
+```
+
+That fix turns `opt.map(f).unwrap_or(0)`, `Option::map(opt, f).unwrap_or(0)` and
+`Option::unwrap_or(Option::map(opt, f), 0)` into `opt.map_or(0, f)`. The text is written as a method call, so
+the rule must know the steps are methods on the input: check the kind, as above, or the type (see
+[Typed flows](#typed-flows)). Comments inside the replaced steps are dropped. To replace the subject and the
+first `n` steps, no helper is needed: `fixer.replace(flow.steps[n - 1].node, text)`.
 When two fixes overlap or touch, nlint applies the first and re-lints, so the other is retried in the next
 pass (up to 10 passes). Use `suggest: [{ messageId, fix }]` for changes that should never be applied
 automatically.
@@ -353,9 +446,9 @@ whole pass is dropped, fixing stops for that file, and nlint says so on stderr:
 nlint: src/lib.rs: 1 fix from `local/rename` was not applied: the result has 3 more syntax errors
 ```
 
-Type-aware rules (below) run only in the first pass, because rust-analyzer reads the file from disk. After
-`nlint fix` writes a file, it lints it once more, so the type-aware diagnostics you see are those of the
-written text, but their fixes are applied only on the next `nlint fix` run.
+Type-aware rules (below) run in every pass, on the text of that pass: nlint gives rust-analyzer the text being
+fixed, not the file on disk. So their fixes land in one `nlint fix` run, even when one fix is only possible
+after another.
 
 ## Type-aware rules
 
@@ -400,31 +493,77 @@ alone.
   `nlint.json` when the type is in your project, and absolute otherwise (for the standard library and
   dependencies). Primitive types have no definition (`null`), and, as for `typeOf`, a node that is not an
   expression has none either.
-- `ctx.types.implements(node, "::core::clone::Clone")` returns `"holds"`, `"notProven"` or `"unknown"`.
-  Never read `"unknown"` as "does not implement". It is `"unknown"` whenever rust-analyzer cannot evaluate the
-  question, for example for a type the file does not import (`Duration` without `use std::time::Duration`),
-  a closure or an `impl Trait` type.
+- `ctx.types.implements(node, "::core::clone::Clone")` returns `"holds"`, `"notProven"`, `"invalid"` or
+  `"unknown"`. It answers for references and lifetimes (`&str`, `&mut Vec<u8>`, `Iter<'_, u8>`) and for
+  `HashMap` and `HashSet`. Lifetimes are not checked: `&'a str` and `&'static str` get the same answer.
+  `"invalid"` means rust-analyzer could not resolve the question at that point: a type the file does not
+  import (`Duration` without `use std::time::Duration`), a closure, an `impl Trait` type, or a trait path
+  that does not exist (then every answer is `"invalid"`). `"unknown"` means no answer: no backend, or a
+  timeout. Never read either as "does not implement". For an `impl Trait` type, match on the text instead:
+  `ctx.types.typeOf(node)?.startsWith("impl Future")`.
 - A rule must set `meta.needs.types: true` to use `ctx.types`; without it, the call throws.
 - rust-analyzer starts only when an enabled rule needs types. If loading the workspace takes more than two
   seconds, nlint prints a line on stderr saying that it is waiting. When rust-analyzer cannot run (not
   installed, or the workspace fails to load) or stops during the run, type-aware rules are skipped from then on
   with one note per run and the exit code does not change. A rust-analyzer that stops answering counts as
   stopped: when a batch of type questions gets no answer for 30 seconds, those questions are answered as
-  `null` / `"unknown"`, counted in the note, and type-aware rules are skipped for the remaining files. In the
+  `null` / `"unknown"`, counted in the note, and type-aware rules are skipped for the remaining files.
+  `--types-timeout <seconds>` changes that limit, and the limit for loading the workspace to four times it
+  (the default is 120 seconds); raise it for a large workspace, where the first answer can take long. In the
   file where rust-analyzer stops, type-aware rules count as not run, so their suppression comments there are
   not reported as unused. When rust-analyzer starts loading the workspace again during the run (a manifest
-  changed), nlint waits for it again, as at startup. Pass `--require-types` to make a skipped rule or a
-  question that timed out an error (exit 2), for CI.
-- Inside macro arguments (see [Macros](#macros)), rust-analyzer answers only for a variable, parameter,
-  `const` or `static` written as a single name or path: in `assert!(x.unwrap() > 0)` and
-  `println!("{}", x.unwrap())`, `typeOf(x)` is `Option<u8>`, so `option-unwrap` above reports there, but
-  `typeOf` of `x.unwrap()` is `null`. nlint asks about the name's declaration there, because rust-analyzer
-  does not map a question about a range inside macro arguments into the expansion. For a `const` or `static`,
-  the type is printed as its declaration writes it (`std::option::Option<u8>` if spelled that way), so match
-  with `definition` or on the last path segment.
+  changed), nlint waits for it again, as at startup. If that reload fails (a broken `Cargo.toml`),
+  rust-analyzer keeps answering from the workspace it loaded before, and nlint keeps using it. Pass
+  `--require-types` to make a skipped rule or a question that timed out an error (exit 2), for CI.
+- Inside macro bodies (see [Macros](#macros)) rust-analyzer does not map a question about a range into the
+  expansion, so nlint asks by position, and answers only two kinds of node:
+  - a variable, parameter, `const` or `static` written as a single name or path: in
+    `assert!(x.unwrap() > 0)`, `typeOf(x)` is `Option<u8>`, so `option-unwrap` above reports there. nlint asks
+    about the name's declaration. For a `const` or `static`, the type is printed as its declaration writes it
+    (`std::option::Option<u8>` if spelled that way), so match with `definition` or on the last path segment;
+  - a function or method call that ends with its argument list and whose callee or receiver has no `::`:
+    `v.first()` in `assert!(v.first().unwrap() > &0)` is `Option<&u8>`, `first(v)` and `Some(name.len())`
+    inside `println!` are answered too. nlint asks about a parenthesis of the argument list and keeps the
+    answer only when rust-analyzer confirms that the call in the expansion covers exactly the node's text
+    and has one type.
+
+  Everything else there is `null`: path-qualified callees (`Option::Some(1)`, `String::from("a")`), calls
+  with a turbofish anywhere in the node (`name.parse::<u8>().ok()`), a call directly followed by `)`, `]` or
+  `?` when no other position works, a call that a macro expands more than once with different types, and
+  every expression that is not a call or a name (`x?`, `.await`, operators, fields, closures, literals).
 - Type-aware rules may run twice per file: a first pass records every type question so that nlint can ask
   rust-analyzer all of them at once, then the real pass answers them. Keep `create` and visitors free of
   side effects.
+
+### Typed flows
+
+Flows are matched by name, so `map` on an `Option`, an iterator and a user type is the same step. A rule with
+both needs can ask the type of a step's input to tell them apart, in every spelling:
+
+```ts
+meta: { needs: { flows: true, types: true } },
+create(ctx) {
+  return {
+    Flow(flow) {
+      flow.steps.forEach((s, i) => {
+        if (s.name !== "map") return;
+        const input = i === 0 ? flow.subject : flow.steps[i - 1].node;
+        if (ctx.types.definition(input)?.path === "core::option::Option") { /* Option::map */ }
+      });
+    },
+  };
+},
+```
+
+- The input of step `i` is the subject for the first step and the previous step's `node` otherwise.
+  `typeOf(s.node)` is the step's output type.
+- A trait method is recognised by the definition of its output: `Iterator::map` gives
+  `core::iter::adapters::map::Map`. `implements(input, "::core::iter::Iterator")` is `"unknown"` for
+  `Iter<'_, u8>` today, so do not rely on it for iterators.
+- Inside macro arguments an input answers when it is a name or a call without `::` (see above): in
+  `assert!(opt.map(f).unwrap() > 0)` the input `opt` has a type, and in `vec![opt.or(None).map(f).unwrap()]`
+  so does `opt.or(None)`; in `vec![Option::Some(1).map(f).unwrap()]` the input has none.
+- Native rules have no type access: flows in Rust rules are syntax-only.
 
 ## Worked examples
 
@@ -452,9 +591,15 @@ vec![
   create(ctx) {
     return {
       Flow(flow) {
-        const press = flow.steps.find((s) => s.kind === "method" && s.name === "on_press");
-        if (!press || flow.steps.some((s) => s.name === "key")) return;
-        ctx.report({ node: press.span, messageId: "missing" });
+        const at = flow.steps.findIndex((s) => s.kind === "method" && s.name === "on_press");
+        if (at < 0) return;
+        // The element is the run of method steps around `on_press`.
+        let first = at;
+        let last = at;
+        while (first > 0 && flow.steps[first - 1].kind === "method") first--;
+        while (last + 1 < flow.steps.length && flow.steps[last + 1].kind === "method") last++;
+        if (flow.steps.slice(first, last + 1).some((s) => s.name === "key")) return;
+        ctx.report({ node: flow.steps[at].span, messageId: "missing" });
       },
     };
   },
@@ -465,7 +610,10 @@ vec![
 src/lib.rs:10:32: error[ui/press-needs-key]: an element with `on_press` needs a `key`
 ```
 
-The second chain is inside `vec![...]`, which nlint parses (see [Macros](#macros)). A chain inside a closure
+The rule looks for `key` only among the method steps around `on_press`. A path or free call starts another
+value: in `Wrap::new(button().on_press(f), style).key("k")`, `Wrap::new` is a step whose input is the button,
+and the `key` that follows is the wrapper's, not the button's. The second chain is
+inside `vec![...]`, which nlint parses (see [Macros](#macros)). A chain inside a closure
 argument (`.on_press(|_| row().on_press(f))`) is a flow of its own and is checked on its own.
 
 ### A handle rule: a spawned task that is dropped
@@ -565,6 +713,8 @@ write.
   exits with 2. No suppression comment or `plugin-error` severity hides it.
 - Files larger than 8 MiB are not linted by plugin rules; one note on stderr lists them. Built-in and pattern
   rules still lint them.
+- The plugin host needs about 60 MB of memory per MB of the file being linted for ordinary code, and more for
+  generated code with very short tokens; the 8 MiB limit bounds it.
 - `console.log` output from plugins goes to stderr. Set `NLINT_PLUGIN_STDERR=0` to silence it.
 - Set `NLINT_NODE` to choose the Node binary. By default, `node` is taken from `PATH`.
 
@@ -581,5 +731,40 @@ needs no Node:
   "message": "`$X.unwrap()` outside main"
 }]
 ```
+
+The keys of a pattern rule:
+
+| Key | Meaning |
+| --- | --- |
+| `id` | Required. The name used in `rules`, overrides and suppression comments. Not `nlint/...`. |
+| `pattern` | Rust code with metavariables: `$X` matches one node and captures it, `$$$X` zero or more siblings, `$_` and `$$$` the same without capturing. Names are uppercase. Whitespace, comments and commas outside macro token trees are ignored. |
+| `kind` | A node kind in rust-analyzer's upper-case form (`METHOD_CALL_EXPR`, `FN`, `MACRO_CALL`). A rule needs `pattern`, `kind` or both. |
+| `inside` | A rule that an ancestor must match. |
+| `has` | A rule that a descendant must match. |
+| `not` | A rule the node must not match. |
+| `stopBy` | In `inside` and `has`: how far to search. `"neighbor"` (the default) checks only the parent or the children, `"end"` goes all the way, and a rule object stops at the first node that matches it, after checking that node. |
+| `files` | Globs relative to the config directory. By default, all files. |
+| `severity` | `"off"`, `"warn"` (the default) or `"error"`. |
+| `message` | The finding's text. `$NAME` is replaced by the captured code. By default, `` matches `<pattern>` ``, or the `id` for a rule without a pattern. |
+
+`inside`, `has` and `not` take `pattern`, `kind`, `inside`, `has` and `not`, so rules nest.
+
+ast-grep's `field` key is not supported, and is not planned: nlint's tree has no field names. Narrow the relation
+with `kind` and a `stopBy` rule instead. This rule finds `unwrap()` in the condition of an `if` or `else if`, and
+not in its branches: the search upwards stops at a block whose parent is an `IF_EXPR`, which is a branch.
+
+```jsonc
+{
+  "id": "local/no-unwrap-in-condition",
+  "pattern": "$X.unwrap()",
+  "inside": {
+    "kind": "IF_EXPR",
+    "stopBy": { "kind": "BLOCK_EXPR", "inside": { "kind": "IF_EXPR" } }
+  }
+}
+```
+
+A case this cannot express, such as "in the left operand of a `BIN_EXPR`" when both sides have the same kind, needs
+a TypeScript rule with `ctx.children`.
 
 Use a TypeScript rule when you need logic: options, counting, comparing nodes, types or fixes.

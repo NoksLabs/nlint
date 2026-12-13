@@ -1,0 +1,5 @@
+// `fixer.replaceSteps`: steps rewritten as method calls, the input kept as written.
+{
+  "plugins": ["./steps.ts"],
+  "rules": { "steps/map-or": "warn", "steps/no-clone": "warn", "steps/bad-range": "warn" }
+}
