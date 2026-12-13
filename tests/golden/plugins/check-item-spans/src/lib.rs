@@ -8,6 +8,6 @@ pub fn documented() {}
 
 fn plain() {}
 
-// nlint-disable-next-line items/fn -- unused: the next line is the doc comment, not `fn`
+// nlint-disable-next-line items/fn -- used: the doc comment line is skipped
 /// Docs.
 fn after_docs() {}

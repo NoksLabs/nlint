@@ -1,0 +1,9 @@
+$X.0.1
+---
+fn f(t: ((i32, i32), i32)) {
+    let a = t.0.1;
+    assert_eq!(t.0.1, 1);
+    let v = vec![t.0.1.max(2)];
+    let s = t.0 .1;
+    let r = 0..0.1;
+}

@@ -1,0 +1,14 @@
+$ nlint fix
+fixed 3 problems
+exit: 0
+=== src/lib.rs after fix
+fn first<T: Copy>(t: (T, T)) -> T {
+    let (a, _) = t;
+    a
+}
+
+fn f(t: ((i32, i32), i32)) {
+    let a = first(t).1;
+    assert_eq!(first(t).1, 1);
+    let v = vec![first(t).0.max(2)];
+}

@@ -96,7 +96,9 @@ next upgrade.
 `SHA256SUMS` comes from the same place as the binaries, so it catches a broken download, not a replaced release.
 Releases published while the repository is public also carry a
 [build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations)
-for each binary and for `install.sh` and `install.ps1`. Check one with the [GitHub CLI](https://cli.github.com):
+for each binary and for `install.sh` and `install.ps1`. Attestations start with the first public release; the
+releases published before it have none, so the check below fails for them. Check one with the
+[GitHub CLI](https://cli.github.com):
 
 ```sh
 gh attestation verify nlint-x86_64-unknown-linux-musl --repo NoksLabs/nlint

@@ -13,8 +13,9 @@ Read `AGENTS.md` first; it overrides anything here.
 
 1. **Stay in scope.** Touch only the files and directories the task names. If you need to change anything else,
    stop and ask the leader.
-2. **No crate dependencies, stable Rust only.** Read reference source before porting or copying an approach, and
-   cite it in your report.
+2. **No crate dependencies, stable Rust only.** Follow "Source of truth" in `AGENTS.md`: read the source of any
+   external API before you use or port it, compare with the upstream tool on the same input when nlint should
+   match it, and cite the files (`path:line`) in your report.
 3. **Verify before reporting.** Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
    `cargo build`, plus the task's own check. Report the exact commands and whether each passed.
 4. **Do not commit, push or delete files you did not create.** The leader commits.

@@ -8,8 +8,9 @@
 //! tree has no tokens of its own). The main tree is never changed.
 //!
 //! Inside a token tree the main tree has one token per lexer token, so token indices map one to
-//! one. Two details follow from sharing tokens: a glued operator such as `>>` spans two main
-//! tokens (`>` `>`), and in `x.0.1` the two `NAME_REF` nodes both cover the single `0.1` token.
+//! one. A glued operator such as `>>` spans two main tokens (`>` `>`). A tuple-field float such
+//! as the `0.1` of `x.0.1` is already three main tokens (`0` `.` `1`, see
+//! `Lexed::split_tuple_floats`), so each `FIELD_EXPR` and `NAME_REF` has its own span.
 //!
 //! Recognised macros (by the last path segment, with an optional `std::`/`core::`/`alloc::`
 //! prefix): see [`MACROS`], plus the paths of [`MacroPaths`] (`"macros": {"exprArgs": [...]}` in
@@ -20,7 +21,6 @@
 //! last child of its `MACRO_CALL`, for consumers that walk one tree (built-in rules, flows and
 //! plugin visitors).
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::build::{Sink, intersperse_trivia};
@@ -215,12 +215,36 @@ impl Overlay {
     /// its `MACRO_CALL`, in pre-order, so that one walk visits the parsed macro arguments too.
     /// Token columns are shared with `main`, so node spans are real source spans. The macro's
     /// `TOKEN_TREE` and the overlay root cover the same tokens. `None` when there is no overlay.
+    ///
+    /// The nodes between two insertion points keep their order, so they are copied in bulk;
+    /// one pass then maps the parent ids and one backwards pass recomputes the subtree ends.
     pub fn merged(&self, main: &Tree) -> Option<Tree> {
         if self.macros.is_empty() || main.node_kind.is_empty() {
             return None;
         }
-        let roots: BTreeMap<CallSite, NodeId> =
-            self.macros.iter().map(|m| (m.call, m.root)).collect();
+        // Where each overlay root goes: right after the subtree of its call, in the call's tree.
+        // At the same position a deeper call (a larger id) comes first: its root is inside the
+        // outer call, whose own root follows it.
+        let mut points: Vec<(bool, u32, std::cmp::Reverse<u32>, u32)> = self
+            .macros
+            .iter()
+            .map(|m| match m.call {
+                CallSite::Main(c) => (
+                    false,
+                    main.node_subtree_end[c.0 as usize],
+                    std::cmp::Reverse(c.0),
+                    m.root.0,
+                ),
+                CallSite::Overlay(c) => (
+                    true,
+                    self.node_subtree_end[c.0 as usize],
+                    std::cmp::Reverse(c.0),
+                    m.root.0,
+                ),
+            })
+            .collect();
+        points.sort_unstable();
+
         let n = main.node_kind.len() + self.node_kind.len();
         let mut out = Tree {
             source: main.source.clone(),
@@ -230,63 +254,111 @@ impl Overlay {
             node_parent: Vec::with_capacity(n),
             node_first_tok: Vec::with_capacity(n),
             node_last_tok: Vec::with_capacity(n),
-            node_subtree_end: Vec::with_capacity(n),
+            node_subtree_end: Vec::new(),
         };
-        enum Item {
-            /// A node of the main tree (`true`) or of the overlay, and its new parent.
-            Enter(bool, NodeId, u32),
-            /// Closes the subtree of a new node.
-            Exit(u32),
+        enum Task {
+            /// Copy nodes `from..to` of the main tree (`false`) or the overlay (`true`).
+            Copy(bool, u32, u32),
+            /// Insert the subtree of overlay root `root`, a child of `call`.
+            Insert(u32, CallSite),
         }
-        // An explicit stack: deeply nested input must not overflow the call stack.
-        let mut stack = vec![Item::Enter(true, NodeId::ROOT, NO_PARENT)];
-        let mut kids = Vec::new();
-        while let Some(item) = stack.pop() {
-            let (in_main, node, parent) = match item {
-                Item::Exit(id) => {
-                    out.node_subtree_end[id as usize] = out.node_kind.len() as u32;
-                    continue;
+        // (from overlay, first source id, first new id, count)
+        let mut segments: Vec<(bool, u32, u32, u32)> = Vec::new();
+        // (new id of an overlay root, its call)
+        let mut roots: Vec<(u32, CallSite)> = Vec::new();
+        // Tasks in reverse order; an explicit stack, so deep macro nesting cannot overflow.
+        let mut stack: Vec<Task> = Vec::new();
+        let expand = |stack: &mut Vec<Task>, in_overlay: bool, from: u32, to: u32| {
+            // The insertion points inside `from..to` are those at positions `from + 1..=to`.
+            let lo = points.partition_point(|p| (p.0, p.1) <= (in_overlay, from));
+            let hi = points.partition_point(|p| (p.0, p.1) <= (in_overlay, to));
+            let mut end = to;
+            for p in points[lo..hi].iter().rev() {
+                let call = if in_overlay {
+                    CallSite::Overlay(NodeId(p.2.0))
+                } else {
+                    CallSite::Main(NodeId(p.2.0))
+                };
+                stack.push(Task::Copy(in_overlay, p.1, end));
+                stack.push(Task::Insert(p.3, call));
+                end = p.1;
+            }
+            stack.push(Task::Copy(in_overlay, from, end));
+        };
+        expand(&mut stack, false, 0, main.node_kind.len() as u32);
+        while let Some(task) = stack.pop() {
+            match task {
+                Task::Copy(in_overlay, from, to) => {
+                    if from >= to {
+                        continue;
+                    }
+                    let (kind, parent, first, last) = if in_overlay {
+                        (
+                            &self.node_kind,
+                            &self.node_parent,
+                            &self.node_first_tok,
+                            &self.node_last_tok,
+                        )
+                    } else {
+                        (
+                            &main.node_kind,
+                            &main.node_parent,
+                            &main.node_first_tok,
+                            &main.node_last_tok,
+                        )
+                    };
+                    let r = from as usize..to as usize;
+                    segments.push((in_overlay, from, out.node_kind.len() as u32, to - from));
+                    out.node_kind.extend_from_slice(&kind[r.clone()]);
+                    out.node_parent.extend_from_slice(&parent[r.clone()]);
+                    out.node_first_tok.extend_from_slice(&first[r.clone()]);
+                    out.node_last_tok.extend_from_slice(&last[r]);
                 }
-                Item::Enter(m, node, parent) => (m, node, parent),
-            };
-            let i = node.0 as usize;
-            let id = out.node_kind.len() as u32;
-            let (kind, first, last, site) = if in_main {
-                let k = main.node_kind[i];
-                (
-                    k,
-                    main.node_first_tok[i],
-                    main.node_last_tok[i],
-                    CallSite::Main(node),
-                )
+                Task::Insert(root, call) => {
+                    roots.push((out.node_kind.len() as u32, call));
+                    expand(&mut stack, true, root, self.node_subtree_end[root as usize]);
+                }
+            }
+        }
+
+        // New ids of the source nodes; overlay nodes that were not copied keep 0 (never read).
+        let mut new_main = vec![0u32; main.node_kind.len()];
+        let mut new_overlay = vec![0u32; self.node_kind.len()];
+        for &(in_overlay, from, to, len) in &segments {
+            let map = if in_overlay {
+                &mut new_overlay
             } else {
-                let k = self.node_kind[i];
-                (
-                    k,
-                    self.node_first_tok[i],
-                    self.node_last_tok[i],
-                    CallSite::Overlay(node),
-                )
+                &mut new_main
             };
-            out.node_kind.push(kind);
-            out.node_parent.push(parent);
-            out.node_first_tok.push(first);
-            out.node_last_tok.push(last);
-            out.node_subtree_end.push(id + 1);
-            stack.push(Item::Exit(id));
-            // Pushed before the children, so it is visited after them: the last child.
-            if kind == SyntaxKind::MACRO_CALL as u16
-                && let Some(&root) = roots.get(&site)
+            for (i, slot) in map[from as usize..(from + len) as usize]
+                .iter_mut()
+                .enumerate()
             {
-                stack.push(Item::Enter(false, root, id));
+                *slot = to + i as u32;
             }
-            kids.clear();
-            if in_main {
-                kids.extend(main.child_nodes(node));
-            } else {
-                kids.extend(self.child_nodes(node));
+        }
+        for &(in_overlay, _, to, len) in &segments {
+            let map = if in_overlay { &new_overlay } else { &new_main };
+            for p in &mut out.node_parent[to as usize..(to + len) as usize] {
+                if *p != NO_PARENT {
+                    *p = map[*p as usize];
+                }
             }
-            stack.extend(kids.iter().rev().map(|&c| Item::Enter(in_main, c, id)));
+        }
+        for &(id, call) in &roots {
+            out.node_parent[id as usize] = match call {
+                CallSite::Main(c) => new_main[c.0 as usize],
+                CallSite::Overlay(c) => new_overlay[c.0 as usize],
+            };
+        }
+        // Pre-order: a subtree ends where the last subtree of its children ends.
+        let len = out.node_kind.len();
+        out.node_subtree_end = (1..=len as u32).collect();
+        for i in (1..len).rev() {
+            let p = out.node_parent[i] as usize;
+            if out.node_subtree_end[p] < out.node_subtree_end[i] {
+                out.node_subtree_end[p] = out.node_subtree_end[i];
+            }
         }
         Some(out)
     }

@@ -1,0 +1,13 @@
+$ nlint check
+src/lib.rs:15:1: warning[a/attr]: attr
+src/lib.rs:15:1: warning[a/item]: item
+src/lib.rs:16:1: warning[unused-directive]: unused `nlint-disable-next-line` comment: it suppressed nothing
+  fix: remove the comment
+src/lib.rs:19:1: warning[unused-directive]: unused `nlint-disable-next-line` comment: it suppressed nothing
+  fix: remove the comment
+src/lib.rs:21:1: warning[a/item]: item
+src/lib.rs:23:1: warning[a/item]: item
+src/lib.rs:24:1: warning[unused-directive]: unused `nlint-disable-next-line` comment: it suppressed nothing
+  fix: remove the comment
+7 problems (0 errors, 7 warnings), 3 fixable with --fix
+exit: 0

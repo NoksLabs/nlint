@@ -1,8 +1,5 @@
 $ nlint check
 src/lib.rs:7:1: warning[items/fn]: starts with `pub fn documented() {}`; fullStart: `/// Documented, no attribute.`; first token OuterDocComment; 1 comments
 src/lib.rs:9:1: warning[items/fn]: starts with `fn plain() {}`; fullStart: `fn plain() {}`; first token FnKw; 0 comments
-src/lib.rs:11:1: warning[unused-directive]: unused `nlint-disable-next-line` comment: it suppressed nothing
-  fix: remove the comment
-src/lib.rs:13:1: warning[items/fn]: starts with `fn after_docs() {}`; fullStart: `// nlint-disable-next-line items/fn -- unused: the next line is the doc comment, not `fn``; first token Comment; 2 comments
-4 problems (0 errors, 4 warnings), 1 fixable with --fix
+2 problems (0 errors, 2 warnings)
 exit: 0

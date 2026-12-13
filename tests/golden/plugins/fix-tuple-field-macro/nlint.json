@@ -1,0 +1,5 @@
+// A fix on the inner field expression of `t.0.1` inside a macro keeps the outer `.1`.
+{
+  "plugins": ["./plugins/f.ts"],
+  "rules": { "f/first": "warn" }
+}

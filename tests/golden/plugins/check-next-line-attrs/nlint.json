@@ -1,0 +1,2 @@
+// `nlint-disable-next-line` skips lines that hold only attributes or comments.
+{ "plugins": ["./a.ts"], "rules": { "a/item": "warn", "a/call": "warn", "a/attr": "warn" } }
