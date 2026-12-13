@@ -1,0 +1,312 @@
+# Two passes per lint: the fast pass publishes at once without the type-aware rule (and does
+# not report its directive as unused); the typed pass publishes the full set.
+>>> backend loading 1
+>>> initialize utf-8
+<<< {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "capabilities": {
+      "positionEncoding": "utf-8",
+      "textDocumentSync": {"openClose":true,"change":1,"save":{"includeText":false}},
+      "codeActionProvider": {"codeActionKinds":["quickfix"]}
+    },
+    "serverInfo": {"name":"nlint","version":"<version>"}
+  }
+}
+>>> open src/lib.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 1,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":2,"character":14},"end":{"line":2,"character":20}},
+        "severity": 1,
+        "code": "typed/expect",
+        "source": "nlint",
+        "message": "`.expect(` call"
+      }
+    ]
+  }
+}
+# Starts the backend, which is still loading: nothing is sent.
+>>> idle
+# Ready: the typed pass reports `typed/call` and the directive that suppresses nothing.
+>>> idle
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 1,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":1,"character":4},"end":{"line":1,"character":41}},
+        "severity": 2,
+        "code": "unused-directive",
+        "source": "nlint",
+        "message": "unused `nlint-disable-next-line` comment: it suppressed nothing"
+      },
+      {
+        "range": {"start":{"line":2,"character":14},"end":{"line":2,"character":20}},
+        "severity": 1,
+        "code": "typed/expect",
+        "source": "nlint",
+        "message": "`.expect(` call"
+      },
+      {
+        "range": {"start":{"line":3,"character":4},"end":{"line":3,"character":11}},
+        "severity": 2,
+        "code": "typed/call",
+        "source": "nlint",
+        "message": "`make` call of type Fake<`make(a)`>"
+      }
+    ]
+  }
+}
+# An edit away from them: the fast pass carries both over, one line down.
+>>> change src/lib.rs lib.rs.2
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 2,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":2,"character":4},"end":{"line":2,"character":41}},
+        "severity": 2,
+        "code": "unused-directive",
+        "source": "nlint",
+        "message": "unused `nlint-disable-next-line` comment: it suppressed nothing"
+      },
+      {
+        "range": {"start":{"line":3,"character":14},"end":{"line":3,"character":20}},
+        "severity": 1,
+        "code": "typed/expect",
+        "source": "nlint",
+        "message": "`.expect(` call"
+      },
+      {
+        "range": {"start":{"line":4,"character":4},"end":{"line":4,"character":11}},
+        "severity": 2,
+        "code": "typed/call",
+        "source": "nlint",
+        "message": "`make` call of type Fake<`make(a)`>"
+      }
+    ]
+  }
+}
+# Carried diagnostics are not offered as quick fixes.
+>>> actions src/lib.rs
+<<< {"jsonrpc":"2.0","id":2,"result":[]}
+>>> idle
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 2,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":2,"character":4},"end":{"line":2,"character":41}},
+        "severity": 2,
+        "code": "unused-directive",
+        "source": "nlint",
+        "message": "unused `nlint-disable-next-line` comment: it suppressed nothing"
+      },
+      {
+        "range": {"start":{"line":3,"character":14},"end":{"line":3,"character":20}},
+        "severity": 1,
+        "code": "typed/expect",
+        "source": "nlint",
+        "message": "`.expect(` call"
+      },
+      {
+        "range": {"start":{"line":4,"character":4},"end":{"line":4,"character":11}},
+        "severity": 2,
+        "code": "typed/call",
+        "source": "nlint",
+        "message": "`make` call of type Fake<`make(a)`>"
+      }
+    ]
+  }
+}
+# After the typed pass, its fix is offered.
+>>> actions src/lib.rs
+<<< {
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": [
+    {
+      "title": "remove the comment",
+      "kind": "quickfix",
+      "diagnostics": [
+        {
+          "range": {"start":{"line":2,"character":4},"end":{"line":2,"character":41}},
+          "severity": 2,
+          "code": "unused-directive",
+          "source": "nlint",
+          "message": "unused `nlint-disable-next-line` comment: it suppressed nothing"
+        }
+      ],
+      "isPreferred": true,
+      "edit": {
+        "changes": {
+          "${ROOT}/src/lib.rs": [{"range":{"start":{"line":2,"character":0},"end":{"line":3,"character":0}},"newText":""}]
+        }
+      }
+    },
+    {
+      "title": "call `make_checked`",
+      "kind": "quickfix",
+      "diagnostics": [
+        {
+          "range": {"start":{"line":4,"character":4},"end":{"line":4,"character":11}},
+          "severity": 2,
+          "code": "typed/call",
+          "source": "nlint",
+          "message": "`make` call of type Fake<`make(a)`>"
+        }
+      ],
+      "isPreferred": true,
+      "edit": {
+        "changes": {
+          "${ROOT}/src/lib.rs": [
+            {
+              "range": {"start":{"line":4,"character":4},"end":{"line":4,"character":8}},
+              "newText": "make_checked"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
+>>> apply 1
+--- src/lib.rs after the edit
+// Edited in the editor, not saved.
+pub fn first(v: Option<u32>) -> u32 {
+    // nlint-disable-next-line typed/call
+    let a = v.expect("one");
+    make_checked(a)
+}
+
+pub fn make(n: u32) -> u32 {
+    n + 1
+}
+---
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 3,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":2,"character":4},"end":{"line":2,"character":41}},
+        "severity": 2,
+        "code": "unused-directive",
+        "source": "nlint",
+        "message": "unused `nlint-disable-next-line` comment: it suppressed nothing"
+      },
+      {
+        "range": {"start":{"line":3,"character":14},"end":{"line":3,"character":20}},
+        "severity": 1,
+        "code": "typed/expect",
+        "source": "nlint",
+        "message": "`.expect(` call"
+      }
+    ]
+  }
+}
+# The fix touched the call: nothing is carried over.
+>>> idle
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 3,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":2,"character":4},"end":{"line":2,"character":41}},
+        "severity": 2,
+        "code": "unused-directive",
+        "source": "nlint",
+        "message": "unused `nlint-disable-next-line` comment: it suppressed nothing"
+      },
+      {
+        "range": {"start":{"line":3,"character":14},"end":{"line":3,"character":20}},
+        "severity": 1,
+        "code": "typed/expect",
+        "source": "nlint",
+        "message": "`.expect(` call"
+      }
+    ]
+  }
+}
+# Edits in another buffer: one typed pass on the latest text, given to the backend first.
+>>> open src/other.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {"uri":"${ROOT}/src/other.rs","version":1,"diagnostics":[]}
+}
+>>> change src/other.rs other.rs.2
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {"uri":"${ROOT}/src/other.rs","version":2,"diagnostics":[]}
+}
+>>> change src/other.rs other.rs.3
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {"uri":"${ROOT}/src/other.rs","version":3,"diagnostics":[]}
+}
+>>> idle
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/other.rs",
+    "version": 3,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":2,"character":4},"end":{"line":2,"character":18}},
+        "severity": 2,
+        "code": "typed/call",
+        "source": "nlint",
+        "message": "`make` call of type Fake<`crate::make(x)`>"
+      }
+    ]
+  }
+}
+>>> idle
+>>> close src/other.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {"uri":"${ROOT}/src/other.rs","diagnostics":[]}
+}
+>>> shutdown
+<<< {"jsonrpc":"2.0","id":4,"result":null}
+>>> exit
+exit code: 0
+types:
+  readiness -> Loading
+  src/lib.rs: open (165 bytes)
+  src/lib.rs: prefetch [typeOf 113..120]
+  src/lib.rs: typeOf 113..120 -> Type("Fake<`make(a)`>")
+  src/lib.rs: open (201 bytes)
+  src/lib.rs: prefetch [typeOf 149..156]
+  src/lib.rs: typeOf 149..156 -> Type("Fake<`make(a)`>")
+  src/lib.rs: open (209 bytes)
+  src/other.rs: open (60 bytes)
+  src/other.rs: prefetch [typeOf 43..57]
+  src/other.rs: typeOf 43..57 -> Type("Fake<`crate::make(x)`>")
+  src/other.rs: done

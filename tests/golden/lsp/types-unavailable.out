@@ -1,0 +1,123 @@
+# A backend that cannot start: one warning, then type-aware rules stay off without more
+# messages until nlint.json changes.
+>>> backend unavailable
+>>> initialize utf-8
+<<< {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "capabilities": {
+      "positionEncoding": "utf-8",
+      "textDocumentSync": {"openClose":true,"change":1,"save":{"includeText":false}},
+      "codeActionProvider": {"codeActionKinds":["quickfix"]}
+    },
+    "serverInfo": {"name":"nlint","version":"<version>"}
+  }
+}
+>>> open src/lib.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 1,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":2,"character":14},"end":{"line":2,"character":20}},
+        "severity": 1,
+        "code": "typed/expect",
+        "source": "nlint",
+        "message": "`.expect(` call"
+      }
+    ]
+  }
+}
+>>> idle
+<<< {
+  "jsonrpc": "2.0",
+  "method": "window/showMessage",
+  "params": {
+    "type": 2,
+    "message": "nlint: type-aware rules are off until nlint.json or a plugin file changes: the dev backend is unavailable on purpose"
+  }
+}
+>>> change src/lib.rs lib.rs.2
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 2,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":3,"character":14},"end":{"line":3,"character":20}},
+        "severity": 1,
+        "code": "typed/expect",
+        "source": "nlint",
+        "message": "`.expect(` call"
+      }
+    ]
+  }
+}
+>>> idle
+# A changed nlint.json is the retry lever.
+>>> backend ready
+>>> copy nlint.json.2 nlint.json
+>>> save src/lib.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 2,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":3,"character":14},"end":{"line":3,"character":20}},
+        "severity": 1,
+        "code": "typed/expect",
+        "source": "nlint",
+        "message": "`.expect(` call"
+      }
+    ]
+  }
+}
+>>> idle
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 2,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":2,"character":4},"end":{"line":2,"character":41}},
+        "severity": 2,
+        "code": "unused-directive",
+        "source": "nlint",
+        "message": "unused `nlint-disable-next-line` comment: it suppressed nothing"
+      },
+      {
+        "range": {"start":{"line":3,"character":14},"end":{"line":3,"character":20}},
+        "severity": 1,
+        "code": "typed/expect",
+        "source": "nlint",
+        "message": "`.expect(` call"
+      },
+      {
+        "range": {"start":{"line":4,"character":4},"end":{"line":4,"character":11}},
+        "severity": 2,
+        "code": "typed/call",
+        "source": "nlint",
+        "message": "`make` call of type Fake<`make(a)`>"
+      }
+    ]
+  }
+}
+>>> shutdown
+<<< {"jsonrpc":"2.0","id":2,"result":null}
+>>> exit
+exit code: 0
+types:
+  src/lib.rs: open (201 bytes)
+  src/lib.rs: prefetch [typeOf 149..156]
+  src/lib.rs: typeOf 149..156 -> Type("Fake<`make(a)`>")

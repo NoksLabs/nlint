@@ -143,6 +143,8 @@ jobs:
         run: cargo build --locked
       - name: Golden tests (types, rust-analyzer plugins)
         run: ./target/debug/nlint dev plugins --golden tests/golden/types/ra-plugins
+      - name: Golden tests (types, rust-analyzer in the language server)
+        run: ./target/debug/nlint dev lsp --golden tests/golden/types/ra-lsp
 
   # install.ps1 against a local server, and the `nlint upgrade` swap of a running nlint.exe.
   install-windows:

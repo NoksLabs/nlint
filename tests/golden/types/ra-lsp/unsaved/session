@@ -1,0 +1,9 @@
+# nlint lsp with a real rust-analyzer: the typed pass follows unsaved text. After the change,
+# which is never saved, `n` is an `Option` and `n.unwrap()` gets `unwrap/option-unwrap`.
+initialize utf-8
+open src/lib.rs
+wait-types
+change src/lib.rs lib.rs.2
+wait-types
+shutdown
+exit

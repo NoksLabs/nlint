@@ -50,6 +50,9 @@
 //!   timeout are answered as unknown and counted ([`TypeBackend::timed_out`]); a batch that
 //!   times out also makes the server unavailable ("did not answer within Ns"), so a stalled
 //!   server costs one timeout per run, not one per file.
+//! - `nlint lsp` passes an [`Interrupt`] ([`Options::interrupt`]) and a zero ready timeout: a
+//!   batch is given up, its requests cancelled with `$/cancelRequest` and nothing cached for
+//!   them, as soon as the editor sends a message; readiness never waits.
 //!
 //! Protocol details follow rust-analyzer's `crates/rust-analyzer/src/lsp/ext.rs`,
 //! `handlers/request.rs` (`handle_hover`, `handle_evaluate_predicate`, `handle_selection_range`),
@@ -62,7 +65,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::text::{Encoding, LineIndex, normalize, path_to_uri, uri_to_path};
-use super::{Answer, Location, Query, Readiness, TypeBackend};
+use super::{Answer, Interrupt, Location, Query, Readiness, TypeBackend};
 use crate::engine::Span;
 use crate::json::Value;
 use crate::lsp::{Connection, Incoming, RecvError, RpcError, code};
@@ -84,6 +87,9 @@ pub struct Options {
     pub request_timeout: Duration,
     /// Offer UTF-8 positions. Turned off only to test the UTF-16 conversion.
     pub offer_utf8: bool,
+    /// Give up a batch of answers when this is set (`nlint lsp`: a client message is waiting).
+    /// Answers given up on are not cached, so they are asked again next time.
+    pub interrupt: Option<Interrupt>,
 }
 
 impl Default for Options {
@@ -93,6 +99,7 @@ impl Default for Options {
             ready_timeout: Duration::from_secs(120),
             request_timeout: Duration::from_secs(30),
             offer_utf8: true,
+            interrupt: None,
         }
     }
 }
@@ -135,6 +142,7 @@ struct Server {
     files: HashMap<PathBuf, FileState>,
     cache: HashMap<CacheKey, Answer>,
     predicate_supported: bool,
+    interrupt: Option<Interrupt>,
 }
 
 struct FileState {
@@ -513,6 +521,7 @@ impl Server {
             files: HashMap::new(),
             cache: HashMap::new(),
             predicate_supported: true,
+            interrupt: options.interrupt.clone(),
         })
     }
 
@@ -725,6 +734,11 @@ impl Server {
             }
         }
         self.run(batch);
+        // An interrupted phase 1 left types out: phase 2 would cache `Unknown` for their
+        // predicates, and that would stick for this text.
+        if self.interrupted() {
+            return;
+        }
 
         // Phase 2: predicates over the types from phase 1.
         let mut batch = Vec::new();
@@ -934,16 +948,37 @@ impl Server {
         }
     }
 
-    /// Sends every request at once, then collects the answers into the cache.
+    /// Whether the caller wants the current batch given up ([`Options::interrupt`]).
+    fn interrupted(&self) -> bool {
+        self.interrupt.as_ref().is_some_and(Interrupt::is_set)
+    }
+
+    /// Sends every request at once, then collects the answers into the cache. With an
+    /// [`Options::interrupt`], it is checked before sending and every 20 ms while waiting;
+    /// when it is set, the requests left are cancelled and not cached.
     fn run(&mut self, batch: Vec<Pending>) {
+        /// How often the interrupt is checked while waiting for answers.
+        const SLICE: Duration = Duration::from_millis(20);
+        if batch.is_empty() || self.interrupted() {
+            return;
+        }
         let mut pending: HashMap<i64, Pending> = HashMap::new();
         for p in batch {
             self.send(p, &mut pending);
         }
         let mut deadline = Instant::now() + self.request_timeout;
         let mut timed_out = false;
+        let mut interrupted = false;
         while !pending.is_empty() {
-            match self.conn.recv(deadline) {
+            if self.interrupted() {
+                interrupted = true;
+                break;
+            }
+            let until = match self.interrupt {
+                Some(_) => deadline.min(Instant::now() + SLICE),
+                None => deadline,
+            };
+            match self.conn.recv(until) {
                 Ok(Incoming::Notification { method, params }) => {
                     self.on_notification(&method, &params);
                 }
@@ -955,6 +990,7 @@ impl Server {
                     deadline = Instant::now() + self.request_timeout;
                     self.complete(p, result, &mut pending);
                 }
+                Err(RecvError::Timeout) if Instant::now() < deadline => {}
                 Err(RecvError::Timeout) => {
                     timed_out = true;
                     break;
@@ -964,6 +1000,15 @@ impl Server {
                     break;
                 }
             }
+        }
+        if interrupted {
+            // rust-analyzer answers a cancelled request at once and drops the late result
+            // (`lib/lsp-server/src/req_queue.rs`, `cancel`); those answers arrive with ids that
+            // are no longer pending and are ignored.
+            for id in pending.into_keys() {
+                let _ = self.conn.cancel(id);
+            }
+            return;
         }
         if timed_out {
             // A batch gets no answer at all for a full request timeout only when the server

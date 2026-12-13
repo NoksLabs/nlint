@@ -1,0 +1,15 @@
+# A backend that cannot start: one warning, then type-aware rules stay off without more
+# messages until nlint.json changes.
+backend unavailable
+initialize utf-8
+open src/lib.rs
+idle
+change src/lib.rs lib.rs.2
+idle
+# A changed nlint.json is the retry lever.
+backend ready
+copy nlint.json.2 nlint.json
+save src/lib.rs
+idle
+shutdown
+exit

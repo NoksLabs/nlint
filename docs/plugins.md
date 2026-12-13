@@ -543,7 +543,9 @@ alone.
   not reported as unused. When rust-analyzer starts loading the workspace again during the run (a manifest
   changed), nlint waits for it again, as at startup. If that reload fails (a broken `Cargo.toml`),
   rust-analyzer keeps answering from the workspace it loaded before, and nlint keeps using it. Pass
-  `--require-types` to make a skipped rule or a question that timed out an error (exit 2), for CI.
+  `--require-types` to make a skipped rule or a question that timed out an error (exit 2), for CI. In the
+  editor, `nlint lsp` runs type-aware rules too, with its own rust-analyzer: see
+  [docs/editors.md](editors.md).
 - Inside macro bodies (see [Macros](#macros)) rust-analyzer does not map a question about a range into the
   expansion, so nlint asks by position, and answers only two kinds of node:
   - a variable, parameter, `const` or `static` written as a single name or path: in

@@ -1,0 +1,18 @@
+# A backend that stops: restarted once at the next lint; stopped again before a typed pass
+# completed, it stays off until nlint.json changes.
+backend exit-after 1
+initialize utf-8
+open src/lib.rs
+# The answer it gave before it stopped is used, as in `nlint check`.
+idle
+change src/lib.rs lib.rs.2
+idle
+change src/lib.rs src/lib.rs
+idle
+# A changed nlint.json starts it again.
+backend ready
+copy nlint.json.2 nlint.json
+save src/lib.rs
+idle
+shutdown
+exit

@@ -392,7 +392,7 @@ fn init_case(dir: &Path) -> Result<String, String> {
 }
 
 /// The log shared by the dev type backends and the case runner.
-type Log = Rc<RefCell<Vec<String>>>;
+pub(crate) type Log = Rc<RefCell<Vec<String>>>;
 
 fn rel_of(dir: &Path, file: &Path) -> String {
     file.strip_prefix(dir)
@@ -413,16 +413,23 @@ fn show(q: &Query) -> String {
 }
 
 /// Answers from the text the engine opened (as rust-analyzer does) and logs every prefetch
-/// and query.
-#[derive(Default)]
-struct FakeTypes {
-    dir: PathBuf,
-    log: Log,
+/// and query. `nlint dev lsp` uses it too (`loading`, `log_sync` and `interrupt_at` are for
+/// the language server goldens).
+#[derive(Clone, Default)]
+pub(crate) struct FakeTypes {
+    pub(crate) dir: PathBuf,
+    pub(crate) log: Log,
     /// The text given to `open`, per file, until `done`.
     texts: std::collections::HashMap<PathBuf, String>,
-    exit_after: Option<usize>,
+    pub(crate) exit_after: Option<usize>,
     timeouts_after: Option<usize>,
     reload_after: Option<usize>,
+    /// The first N `readiness` calls answer `Loading` (a workspace that is still loading).
+    pub(crate) loading: usize,
+    /// Log `open` (when the text changed) and `done`.
+    pub(crate) log_sync: bool,
+    /// Sets the interrupt at the Nth query (from 1), once.
+    pub(crate) interrupt_at: Option<(usize, crate::types::Interrupt)>,
     /// The reload of `--fake-reload-after` was reported.
     reloaded: bool,
     answered: usize,
@@ -457,7 +464,7 @@ impl FakeTypes {
 }
 
 /// Appends the `types:` log, if anything was logged.
-fn push_log(out: &mut String, log: &Log) {
+pub(crate) fn push_log(out: &mut String, log: &Log) {
     if !log.borrow().is_empty() {
         out.push_str("types:\n");
         for l in log.borrow().iter() {
@@ -468,6 +475,13 @@ fn push_log(out: &mut String, log: &Log) {
 
 impl TypeBackend for FakeTypes {
     fn readiness(&mut self) -> Readiness {
+        if self.loading > 0 {
+            self.loading -= 1;
+            self.log
+                .borrow_mut()
+                .push("readiness -> Loading".to_string());
+            return Readiness::Loading;
+        }
         match self.exit_after {
             Some(n) if self.exited() => {
                 Readiness::Unavailable(format!("the dev backend exited after {n} queries"))
@@ -492,11 +506,22 @@ impl TypeBackend for FakeTypes {
     }
 
     fn open(&mut self, file: &Path, text: &str) {
-        self.texts.insert(file.to_path_buf(), text.to_string());
+        let old = self.texts.insert(file.to_path_buf(), text.to_string());
+        if self.log_sync && old.as_deref() != Some(text) {
+            self.log.borrow_mut().push(format!(
+                "{}: open ({} bytes)",
+                rel_of(&self.dir, file),
+                text.len()
+            ));
+        }
     }
 
     fn done(&mut self, file: &Path) {
-        self.texts.remove(file);
+        if self.texts.remove(file).is_some() && self.log_sync {
+            self.log
+                .borrow_mut()
+                .push(format!("{}: done", rel_of(&self.dir, file)));
+        }
     }
 
     fn prefetch(&mut self, file: &Path, queries: &[Query]) {
@@ -518,6 +543,16 @@ impl TypeBackend for FakeTypes {
             self.answered += 1;
             None
         };
+        if let Some((n, interrupt)) = &self.interrupt_at
+            && *n == self.answered
+            && lost.is_none()
+        {
+            interrupt.arrive();
+            self.log
+                .borrow_mut()
+                .push(format!("(a client message arrives at query {n})"));
+            self.interrupt_at = None;
+        }
         if let Some(why) = lost {
             self.log.borrow_mut().push(format!(
                 "{}: {} -> Unknown ({why})",
@@ -578,7 +613,7 @@ impl TypeBackend for FakeTypes {
 }
 
 /// A backend that reports itself unavailable, like a missing rust-analyzer.
-struct Unavailable;
+pub(crate) struct Unavailable;
 
 impl TypeBackend for Unavailable {
     fn readiness(&mut self) -> Readiness {

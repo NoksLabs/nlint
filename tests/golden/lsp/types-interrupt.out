@@ -1,0 +1,79 @@
+# A client message that arrives while the typed pass waits for answers: the result is dropped
+# and the pass runs again at the next poll.
+>>> backend interrupt-at 1
+>>> initialize utf-8
+<<< {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "capabilities": {
+      "positionEncoding": "utf-8",
+      "textDocumentSync": {"openClose":true,"change":1,"save":{"includeText":false}},
+      "codeActionProvider": {"codeActionKinds":["quickfix"]}
+    },
+    "serverInfo": {"name":"nlint","version":"<version>"}
+  }
+}
+>>> open src/lib.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 1,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":2,"character":14},"end":{"line":2,"character":20}},
+        "severity": 1,
+        "code": "typed/expect",
+        "source": "nlint",
+        "message": "`.expect(` call"
+      }
+    ]
+  }
+}
+>>> idle
+(interrupted: the result was dropped)
+>>> idle
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 1,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":1,"character":4},"end":{"line":1,"character":41}},
+        "severity": 2,
+        "code": "unused-directive",
+        "source": "nlint",
+        "message": "unused `nlint-disable-next-line` comment: it suppressed nothing"
+      },
+      {
+        "range": {"start":{"line":2,"character":14},"end":{"line":2,"character":20}},
+        "severity": 1,
+        "code": "typed/expect",
+        "source": "nlint",
+        "message": "`.expect(` call"
+      },
+      {
+        "range": {"start":{"line":3,"character":4},"end":{"line":3,"character":11}},
+        "severity": 2,
+        "code": "typed/call",
+        "source": "nlint",
+        "message": "`make` call of type Fake<`make(a)`>"
+      }
+    ]
+  }
+}
+>>> shutdown
+<<< {"jsonrpc":"2.0","id":2,"result":null}
+>>> exit
+exit code: 0
+types:
+  src/lib.rs: open (165 bytes)
+  src/lib.rs: prefetch [typeOf 113..120]
+  (a client message arrives at query 1)
+  src/lib.rs: typeOf 113..120 -> Type("Fake<`make(a)`>")
+  src/lib.rs: prefetch [typeOf 113..120]
+  src/lib.rs: typeOf 113..120 -> Type("Fake<`make(a)`>")

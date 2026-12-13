@@ -29,7 +29,7 @@ export default definePlugin({
         };
       },
     }),
-    // Needs types, which the server never has: its directive is not reported as unused.
+    // Needs types, which this config leaves off: its directive is not reported as unused.
     typed: defineRule({
       meta: { needs: { types: true } },
       create(ctx) {

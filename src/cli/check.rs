@@ -554,7 +554,7 @@ fn types_session(opts: &Options, config: &Config, base: &Path, cwd: &Path) -> pl
 
 /// The nearest directory at or above `base` whose `Cargo.toml` declares `[workspace]`, else
 /// `base`.
-fn workspace_root(base: &Path) -> PathBuf {
+pub(crate) fn workspace_root(base: &Path) -> PathBuf {
     let base = std::path::absolute(base).unwrap_or_else(|_| base.to_path_buf());
     for dir in base.ancestors() {
         let Ok(text) = fs::read_to_string(dir.join("Cargo.toml")) else {

@@ -1,8 +1,9 @@
 //! `nlint lsp`: a language server over stdio with live diagnostics and quick fixes.
 //!
-//! [`Server::handle`] takes one client message and returns the messages to send back, so the
-//! whole protocol is driven in-process by `nlint dev lsp --golden` ([`super::dev`]); [`main`]
-//! only moves framed messages between stdin, the server and stdout.
+//! [`Server::handle`] takes one client message and returns the messages to send back, and
+//! [`Server::poll`] does deferred work (typed passes), so the whole protocol is driven
+//! in-process by `nlint dev lsp --golden` ([`super::dev`]); [`serve`] only moves framed
+//! messages between stdin, the server and stdout, and polls while no message is waiting.
 //!
 //! Protocol (LSP 3.17):
 //!
@@ -32,14 +33,32 @@
 //! If it crashes again before a lint succeeds, plugin rules stay off until `nlint.json` or a
 //! plugin file changes.
 //!
-//! Type-aware rules do not run in the server: the editor already runs rust-analyzer, and a
-//! second one would double its memory. They count as not run, so their suppression comments
-//! are never reported as unused.
+//! Type-aware rules: under a config with `"types": "rust-analyzer"`, every lint is two passes.
+//! The fast pass runs at once with types off (type-aware rules count as not run, so their
+//! suppression comments are not reported as unused) and publishes. The typed pass runs later
+//! from [`Server::poll`], [`Options::debounce`] after the document's last fast pass, with a
+//! long-lived backend per workspace root (as `nlint check` picks it), and publishes the full
+//! set again. Before it, every open Rust document of that root is given to the backend, so
+//! answers follow unsaved text; `didClose` hands the file back to the disk. Polling never
+//! blocks on loading, and a typed pass waiting for answers gives up as soon as a client
+//! message is waiting ([`Interrupt`]); its result is dropped and it runs again later.
+//!
+//! Until the next typed pass, a fast pass keeps what the last typed pass found beyond its own
+//! fast pass (type-aware diagnostics, and directives that name them reported as unused),
+//! shifted over the text that did not change (the common prefix and suffix of the two
+//! texts); those that touch the edited region are dropped. They are published only: quick
+//! fixes come from the latest typed pass alone.
+//!
+//! Failures are shown once each with `window/showMessage`: a backend that cannot start, or
+//! whose workspace does not load, turns type-aware rules off until `nlint.json` or a plugin
+//! file changes; one that stops or stalls is started again at the next lint, and turned off
+//! when that happens twice before a typed pass completes.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 use super::{read_message, write_message};
 use crate::cli::check;
@@ -50,6 +69,7 @@ use crate::engine::{Fix, Registry, Reported, Severity, Span};
 use crate::host;
 use crate::json::{self, Value};
 use crate::types::text::{self, Encoding, LineIndex};
+use crate::types::{Interrupt, Readiness, RustAnalyzer, TypeBackend};
 
 pub const USAGE: &str = "\
 Usage: nlint lsp [--stdio]
@@ -60,8 +80,17 @@ Runs the language server on stdin and stdout (`--stdio` is accepted and is the d
 /// How long one plugin call may take in the editor before the host counts as hung.
 pub const PLUGIN_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Why type-aware rules do not run in the server.
-const TYPES_OFF: &str = "type-aware rules do not run in the language server";
+/// How long after the last fast pass of a document its typed pass is due, in `nlint lsp`.
+pub const TYPES_DEBOUNCE: Duration = Duration::from_millis(200);
+
+/// How often a loading backend is asked whether it is ready.
+const LOADING_POLL: Duration = Duration::from_millis(200);
+
+/// Why type-aware rules do not run in a fast pass.
+const TYPES_PENDING: &str = "type answers are not in yet";
+
+/// What a failed backend waits for.
+const TYPES_OFF_UNTIL: &str = "type-aware rules are off until nlint.json or a plugin file changes";
 
 /// The end of the CLI's crash message, replaced by what the server does next.
 const CLI_CRASH_SUFFIX: &str = "; plugin rules were skipped for the rest of the run";
@@ -98,6 +127,18 @@ struct Doc {
     diagnostics: Vec<Reported>,
     /// The key of the project it was last linted with.
     project: Option<PathBuf>,
+    /// When its typed pass is due.
+    typed_due: Option<Instant>,
+    /// The last fast pass found an enabled type-aware rule and a config with types.
+    wants_types: bool,
+    /// The diagnostics of the last fast pass.
+    fast: Vec<Reported>,
+    /// The text of the last complete typed pass and what it found that the fast pass of the
+    /// same text did not (type-aware diagnostics, and unused directives that name them).
+    typed: Option<(String, Vec<Reported>)>,
+    /// Those diagnostics, shifted to `text`: published with `diagnostics`, never offered as
+    /// code actions.
+    carried: Vec<Reported>,
 }
 
 impl Doc {
@@ -127,6 +168,42 @@ struct Setup {
     crashes: u32,
     /// The host crashed and is started again at the next lint.
     restart: bool,
+    /// The workspace root of the type backend, when the config has `"types": "rust-analyzer"`.
+    types_root: Option<PathBuf>,
+}
+
+/// Starts a type backend for a workspace root.
+pub type StartTypes = Box<dyn FnMut(&Path) -> Box<dyn TypeBackend>>;
+
+/// How [`Server`] is set up.
+pub struct Options {
+    /// For the plugin hosts.
+    pub host: host::Options,
+    /// Starts a type backend for a workspace root.
+    pub types: StartTypes,
+    /// Set while a client message is waiting; given to the backends by `types`.
+    pub interrupt: Interrupt,
+    /// How long after a document's fast pass its typed pass is due.
+    pub debounce: Duration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TypesState {
+    /// Started, not ready yet (or loading the workspace again).
+    Loading,
+    Ready,
+    /// Stopped once; started again at the next typed pass.
+    Restart,
+    /// Off until `nlint.json` or a plugin file changes.
+    Failed,
+}
+
+/// The type backend of one workspace root.
+struct Backend {
+    backend: Option<Box<dyn TypeBackend>>,
+    state: TypesState,
+    /// Stops since the last complete typed pass.
+    crashes: u32,
 }
 
 /// The language server. Feed it messages with [`Server::handle`].
@@ -138,18 +215,26 @@ pub struct Server {
     projects: HashMap<PathBuf, Project>,
     host: host::Options,
     exit: Option<u8>,
+    /// By workspace root.
+    backends: HashMap<PathBuf, Backend>,
+    start_types: StartTypes,
+    interrupt: Interrupt,
+    debounce: Duration,
 }
 
 impl Server {
-    /// A server that starts plugin hosts with `host`.
-    pub fn new(host: host::Options) -> Server {
+    pub fn new(options: Options) -> Server {
         Server {
             state: State::Uninitialized,
             encoding: Encoding::Utf16,
             docs: HashMap::new(),
             projects: HashMap::new(),
-            host,
+            host: options.host,
             exit: None,
+            backends: HashMap::new(),
+            start_types: options.types,
+            interrupt: options.interrupt,
+            debounce: options.debounce,
         }
     }
 
@@ -223,6 +308,7 @@ impl Server {
                     }
                 }
                 self.projects.clear();
+                self.backends.clear();
                 Ok(Value::Null)
             }
             "textDocument/codeAction" => {
@@ -316,6 +402,11 @@ impl Server {
                         lines: LineIndex::new(text),
                         diagnostics: Vec::new(),
                         project: None,
+                        typed_due: None,
+                        wants_types: false,
+                        fast: Vec::new(),
+                        typed: None,
+                        carried: Vec::new(),
                     },
                 );
                 self.lint(uri, out);
@@ -361,7 +452,17 @@ impl Server {
                 }
                 self.lint(uri, out);
             }
-            ("textDocument/didClose", Some(uri)) if self.docs.remove(uri).is_some() => {
+            ("textDocument/didClose", Some(uri)) if self.docs.contains_key(uri) => {
+                // The backend reads the file from disk again.
+                if let Some(doc) = self.docs.get(uri)
+                    && let (Some(root), Some(path)) = (self.doc_root(doc), &doc.path)
+                    && let Some(Backend {
+                        backend: Some(b), ..
+                    }) = self.backends.get_mut(&root)
+                {
+                    b.done(path);
+                }
+                self.docs.remove(uri);
                 out.push(publish(uri, None, Vec::new()));
             }
             _ => {}
@@ -378,6 +479,14 @@ impl Server {
             return;
         };
         let (key, reloaded) = self.project_for(&path, out);
+        if reloaded {
+            // The rules or their settings may have changed: carry nothing over.
+            for d in self.docs.values_mut() {
+                if d.project.as_ref() == Some(&key) || d.path.as_deref() == Some(&path) {
+                    d.typed = None;
+                }
+            }
+        }
         self.lint_with(uri, &key, out);
         if reloaded {
             let mut others: Vec<String> = self
@@ -393,23 +502,354 @@ impl Server {
         }
     }
 
+    /// The fast pass: lints with types off, publishes, and schedules the typed pass.
     fn lint_with(&mut self, uri: &str, key: &Path, out: &mut Vec<Value>) {
         let (Some(doc), Some(project)) = (self.docs.get_mut(uri), self.projects.get_mut(key))
         else {
             return;
         };
         doc.project = Some(key.to_path_buf());
-        doc.diagnostics = match (&mut project.setup, &doc.path) {
-            (Ok(setup), Some(path)) => lint_doc(setup, path, &doc.text, out),
-            _ => Vec::new(),
+        let mut types = plugins::Types::off(TYPES_PENDING);
+        let (diagnostics, wants_types) = match (&mut project.setup, &doc.path) {
+            (Ok(setup), Some(path)) => lint_doc(setup, path, &doc.text, &mut types, out),
+            _ => (Vec::new(), false),
         };
-        let diagnostics = doc
-            .diagnostics
+        doc.fast = diagnostics.clone();
+        doc.diagnostics = diagnostics;
+        let root = match &project.setup {
+            Ok(setup) if wants_types => setup.types_root.clone(),
+            _ => None,
+        };
+        let failed = root.as_ref().is_some_and(|r| {
+            self.backends
+                .get(r)
+                .is_some_and(|b| b.state == TypesState::Failed)
+        });
+        doc.wants_types = root.is_some();
+        if root.is_some() && !failed {
+            doc.typed_due = Some(Instant::now() + self.debounce);
+            let mut carried = match &doc.typed {
+                Some((old, diagnostics)) => carry(old, &doc.text, diagnostics),
+                None => Vec::new(),
+            };
+            carried.retain(|(c, _)| {
+                !doc.diagnostics
+                    .iter()
+                    .any(|(d, _)| d.rule == c.rule && d.span == c.span)
+            });
+            doc.carried = carried;
+        } else {
+            doc.typed_due = None;
+            doc.typed = None;
+            doc.carried.clear();
+        }
+        out.push(publish_doc(uri, doc, self.encoding));
+    }
+
+    /// The workspace root of the type backend for `doc`, from its project.
+    fn doc_root(&self, doc: &Doc) -> Option<PathBuf> {
+        match &self.projects.get(doc.project.as_ref()?)?.setup {
+            Ok(setup) => setup.types_root.clone(),
+            Err(_) => None,
+        }
+    }
+
+    /// Deferred work: asks loading type backends whether they are ready, then runs at most one
+    /// due typed pass (or starts the backend it needs). Returns the messages to send.
+    pub fn poll(&mut self) -> Vec<Value> {
+        let mut out = Vec::new();
+        if self.state != State::Running {
+            return out;
+        }
+        let mut loading: Vec<PathBuf> = self
+            .backends
             .iter()
-            .filter(|(_, s)| *s != Severity::Off)
-            .map(|r| self::diagnostic(r, doc, self.encoding))
+            .filter(|(_, b)| b.state == TypesState::Loading)
+            .map(|(r, _)| r.clone())
             .collect();
-        out.push(publish(uri, doc.version, diagnostics));
+        loading.sort();
+        for root in loading {
+            let readiness = self.readiness(&root);
+            self.on_readiness(&root, readiness, false, &mut out);
+        }
+        let now = Instant::now();
+        let mut due: Vec<(Instant, String, Option<PathBuf>)> = self
+            .docs
+            .iter()
+            .filter_map(|(u, d)| Some((d.typed_due?, u.clone(), self.doc_root(d))))
+            .filter(|(at, _, _)| *at <= now)
+            .collect();
+        due.sort();
+        let next = due.into_iter().find(|(_, _, root)| {
+            root.as_ref()
+                .and_then(|r| self.backends.get(r))
+                .is_none_or(|b| b.state != TypesState::Loading)
+        });
+        let Some((_, uri, root)) = next else {
+            return out;
+        };
+        let Some(root) = root else {
+            if let Some(d) = self.docs.get_mut(&uri) {
+                d.typed_due = None;
+            }
+            return out;
+        };
+        let state = self.backends.get(&root).map(|b| b.state);
+        match state {
+            None | Some(TypesState::Restart) => {
+                let backend = (self.start_types)(&root);
+                let crashes = self.backends.get(&root).map_or(0, |b| b.crashes);
+                self.backends.insert(
+                    root.clone(),
+                    Backend {
+                        backend: Some(backend),
+                        state: TypesState::Loading,
+                        crashes,
+                    },
+                );
+                let readiness = self.readiness(&root);
+                self.on_readiness(&root, readiness, true, &mut out);
+                if self.backends.get(&root).map(|b| b.state) == Some(TypesState::Ready) {
+                    self.typed_pass(&uri, &root, &mut out);
+                }
+            }
+            Some(TypesState::Ready) => self.typed_pass(&uri, &root, &mut out),
+            Some(TypesState::Failed | TypesState::Loading) => {
+                if let Some(d) = self.docs.get_mut(&uri) {
+                    d.typed_due = None;
+                }
+            }
+        }
+        out
+    }
+
+    /// When [`Server::poll`] has work next, if ever: the earliest due typed pass, or soon
+    /// while a backend is loading.
+    pub fn next_wake(&self) -> Option<Instant> {
+        if self.state != State::Running {
+            return None;
+        }
+        let loading = self
+            .backends
+            .values()
+            .any(|b| b.state == TypesState::Loading)
+            .then(|| Instant::now() + LOADING_POLL);
+        let due = self
+            .docs
+            .values()
+            .filter(|d| {
+                self.doc_root(d)
+                    .and_then(|r| self.backends.get(&r))
+                    .is_none_or(|b| b.state != TypesState::Loading)
+            })
+            .filter_map(|d| d.typed_due)
+            .min();
+        match (loading, due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// No backend is loading and no typed pass is due.
+    pub fn types_settled(&self) -> bool {
+        self.next_wake().is_none()
+    }
+
+    fn readiness(&mut self, root: &Path) -> Readiness {
+        match self.backends.get_mut(root).and_then(|b| b.backend.as_mut()) {
+            Some(b) => b.readiness(),
+            None => Readiness::Unavailable("rust-analyzer is not running".to_string()),
+        }
+    }
+
+    /// Applies `readiness` of the backend at `root`, asked while it was loading (`started`:
+    /// right after it was started).
+    fn on_readiness(
+        &mut self,
+        root: &Path,
+        readiness: Readiness,
+        started: bool,
+        out: &mut Vec<Value>,
+    ) {
+        match readiness {
+            Readiness::Loading => {
+                if let Some(b) = self.backends.get_mut(root) {
+                    b.state = TypesState::Loading;
+                }
+            }
+            Readiness::Ready => {
+                if let Some(b) = self.backends.get_mut(root) {
+                    b.state = TypesState::Ready;
+                }
+                // Every document waiting for this backend is due now.
+                let now = Instant::now();
+                let uris: Vec<String> = self
+                    .docs
+                    .iter()
+                    .filter(|(_, d)| d.wants_types && self.doc_root(d).as_deref() == Some(root))
+                    .map(|(u, _)| u.clone())
+                    .collect();
+                for u in uris {
+                    if let Some(d) = self.docs.get_mut(&u) {
+                        d.typed_due = Some(d.typed_due.map_or(now, |t| t.min(now)));
+                    }
+                }
+            }
+            Readiness::Degraded(why) => {
+                let why = if why == "rust-analyzer reported an error" {
+                    why
+                } else {
+                    format!("rust-analyzer reported an error: {why}")
+                };
+                self.types_failed(root, &format!("{TYPES_OFF_UNTIL}: {why}"), out);
+            }
+            Readiness::Unavailable(why) if started => {
+                self.types_failed(root, &format!("{TYPES_OFF_UNTIL}: {why}"), out);
+            }
+            Readiness::Unavailable(why) => self.types_stopped(root, &why, out),
+        }
+    }
+
+    /// Turns types off for `root` until a config or plugin file changes.
+    fn types_failed(&mut self, root: &Path, message: &str, out: &mut Vec<Value>) {
+        if let Some(b) = self.backends.get_mut(root) {
+            b.state = TypesState::Failed;
+            b.backend = None;
+        }
+        out.push(show_message(MESSAGE_WARNING, &format!("nlint: {message}")));
+        self.forget_types(root);
+    }
+
+    /// The backend at `root` stopped or stalled: started again once, then off.
+    fn types_stopped(&mut self, root: &Path, why: &str, out: &mut Vec<Value>) {
+        let Some(b) = self.backends.get_mut(root) else {
+            return;
+        };
+        b.crashes += 1;
+        b.backend = None;
+        if b.crashes == 1 {
+            b.state = TypesState::Restart;
+            out.push(show_message(
+                MESSAGE_WARNING,
+                &format!(
+                    "nlint: {why}; type-aware rules were skipped and rust-analyzer restarts at \
+                     the next lint"
+                ),
+            ));
+        } else {
+            self.types_failed(root, &format!("{why}; {TYPES_OFF_UNTIL}"), out);
+        }
+    }
+
+    /// Documents of `root` wait for no typed pass and carry nothing over.
+    fn forget_types(&mut self, root: &Path) {
+        let uris: Vec<String> = self
+            .docs
+            .iter()
+            .filter(|(_, d)| self.doc_root(d).as_deref() == Some(root))
+            .map(|(u, _)| u.clone())
+            .collect();
+        for u in uris {
+            if let Some(d) = self.docs.get_mut(&u) {
+                d.typed_due = None;
+                d.typed = None;
+                d.carried.clear();
+            }
+        }
+    }
+
+    /// Lints `uri` with the backend at `root` (state `Ready`) and publishes the result, unless
+    /// a client message arrived meanwhile.
+    fn typed_pass(&mut self, uri: &str, root: &Path, out: &mut Vec<Value>) {
+        let Some(doc) = self.docs.get(uri) else {
+            return;
+        };
+        let (Some(path), Some(key)) = (doc.path.clone(), doc.project.clone()) else {
+            return;
+        };
+        if !matches!(&self.projects.get(&key).map(|p| &p.setup), Some(Ok(s)) if !s.restart) {
+            // The plugin host crashed (the next fast pass reloads it) or the config is broken.
+            if let Some(d) = self.docs.get_mut(uri) {
+                d.typed_due = None;
+            }
+            return;
+        }
+        let Some(mut backend) = self.backends.get_mut(root).and_then(|b| b.backend.take()) else {
+            if let Some(d) = self.docs.get_mut(uri) {
+                d.typed_due = None;
+            }
+            return;
+        };
+        // Every open Rust document of this root, so that answers follow unsaved text.
+        let mut open: Vec<(&String, &Doc)> = self
+            .docs
+            .iter()
+            .filter(|(_, d)| d.rust && self.doc_root(d).as_deref() == Some(root))
+            .collect();
+        open.sort_by(|a, b| a.0.cmp(b.0));
+        for (_, d) in open {
+            if let Some(p) = &d.path {
+                backend.open(p, &d.text);
+            }
+        }
+        let (Some(doc), Some(project)) = (self.docs.get_mut(uri), self.projects.get_mut(&key))
+        else {
+            return;
+        };
+        let Ok(setup) = &mut project.setup else {
+            return;
+        };
+        let mut types = plugins::Types::lazy(move || backend);
+        let (diagnostics, _) = lint_doc(setup, &path, &doc.text, &mut types, out);
+        let complete = types.skipped() == 0;
+        let mut backend = types.into_backend();
+        if self.interrupt.is_set() {
+            // A newer message may change the text: drop this result and run again later.
+            if let Some(b) = self.backends.get_mut(root) {
+                b.backend = backend;
+            }
+            return;
+        }
+        let readiness = backend.as_mut().map_or(
+            Readiness::Unavailable("rust-analyzer is not running".to_string()),
+            |b| b.readiness(),
+        );
+        if let Some(b) = self.backends.get_mut(root) {
+            b.backend = backend;
+        }
+        match readiness {
+            Readiness::Ready | Readiness::Degraded(_) if complete => {
+                if let Some(b) = self.backends.get_mut(root) {
+                    b.crashes = 0;
+                }
+                let typed_only: Vec<Reported> = diagnostics
+                    .iter()
+                    .filter(|r| !doc.fast.contains(r))
+                    .cloned()
+                    .collect();
+                doc.diagnostics = diagnostics;
+                doc.typed = Some((doc.text.clone(), typed_only));
+                doc.carried.clear();
+                doc.typed_due = None;
+                out.push(publish_doc(uri, doc, self.encoding));
+            }
+            Readiness::Ready | Readiness::Degraded(_) | Readiness::Loading => {
+                // Loading the workspace again: every document of this root is due when it is
+                // ready.
+                doc.typed_due = None;
+                if let Some(b) = self.backends.get_mut(root) {
+                    b.state = TypesState::Loading;
+                }
+            }
+            Readiness::Unavailable(why) => {
+                doc.diagnostics = diagnostics;
+                doc.typed = None;
+                doc.carried.clear();
+                doc.typed_due = None;
+                out.push(publish_doc(uri, doc, self.encoding));
+                self.types_stopped(root, &why, out);
+            }
+        }
     }
 
     /// The project of `path`, loaded or reloaded as needed. Returns its key and whether it
@@ -419,10 +859,11 @@ impl Server {
         let config_path = check::discover_config(dir);
         let key = config_path.clone().unwrap_or_else(|| default_base(dir));
         let mut crashes = 0;
+        let mut changed = false;
         let reloaded = match self.projects.get(&key) {
             None => false,
             Some(p) => {
-                let changed = p
+                changed = p
                     .stamps
                     .iter()
                     .any(|(file, content)| std::fs::read(file).ok() != *content);
@@ -450,7 +891,30 @@ impl Server {
             Ok(setup) => setup.crashes = crashes,
             Err(e) => out.push(show_message(MESSAGE_ERROR, &format!("nlint: {e}"))),
         }
+        let types_root = match &project.setup {
+            Ok(setup) => setup.types_root.clone(),
+            Err(_) => None,
+        };
         self.projects.insert(key.clone(), project);
+        if changed {
+            // The user's retry lever: a failed backend of this root starts again. Backends
+            // that no config uses any more are stopped; a healthy one is kept (it holds no
+            // nlint config, and loading the workspace again takes long).
+            if let Some(root) = &types_root
+                && self
+                    .backends
+                    .get(root)
+                    .is_some_and(|b| b.state == TypesState::Failed)
+            {
+                self.backends.remove(root);
+            }
+            let used: BTreeSet<PathBuf> = self
+                .projects
+                .values()
+                .filter_map(|p| p.setup.as_ref().ok()?.types_root.clone())
+                .collect();
+            self.backends.retain(|root, _| used.contains(root));
+        }
         (key, reloaded)
     }
 
@@ -480,6 +944,8 @@ impl Server {
         }
         let mut registry = Registry::builtin();
         registry.add_patterns(&config.patterns);
+        let types_root = (config.types.as_ref().and_then(Value::as_str) == Some("rust-analyzer"))
+            .then(|| check::workspace_root(&base));
         let setup = match plugins::load(&config, &base, registry, &self.host) {
             Ok(loaded) => Ok(Setup {
                 config,
@@ -490,6 +956,7 @@ impl Server {
                 failures_seen: 0,
                 crashes: 0,
                 restart: false,
+                types_root,
             }),
             Err(e) => {
                 let shown = config_path.map_or(String::new(), |p| {
@@ -542,11 +1009,19 @@ impl Server {
     }
 }
 
-/// Lints `text` (the file at `path`) under `setup` and reports plugin host failures.
-fn lint_doc(setup: &mut Setup, path: &Path, text: &str, out: &mut Vec<Value>) -> Vec<Reported> {
+/// Lints `text` (the file at `path`) under `setup` with `types` and reports plugin host
+/// failures. Also returns whether a typed pass would add something: the config has types, the
+/// file is not ignored and an enabled plugin rule needs types.
+fn lint_doc(
+    setup: &mut Setup,
+    path: &Path,
+    text: &str,
+    types: &mut plugins::Types,
+    out: &mut Vec<Value>,
+) -> (Vec<Reported>, bool) {
     let rel = check::relative(path, &setup.base);
     if setup.config.is_ignored(&rel, false) {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let settings = setup.config.settings_for(&rel);
     let target = FileRef {
@@ -554,17 +1029,19 @@ fn lint_doc(setup: &mut Setup, path: &Path, text: &str, out: &mut Vec<Value>) ->
         file: path,
         edition: setup.editions.for_file(path),
     };
-    let mut types = plugins::Types::off(TYPES_OFF);
     let diagnostics = plugins::lint(
         setup.plugins.as_mut(),
         target,
         text,
         &setup.registry,
         &settings,
-        &mut types,
+        types,
     );
+    let wants_types = setup.types_root.is_some()
+        && setup.plugins.is_some()
+        && plugins::needs_types(&setup.registry, &settings);
     let Some(p) = &setup.plugins else {
-        return diagnostics;
+        return (diagnostics, wants_types);
     };
     let failures = &p.failures()[setup.failures_seen..];
     if failures.is_empty() {
@@ -590,7 +1067,82 @@ fn lint_doc(setup: &mut Setup, path: &Path, text: &str, out: &mut Vec<Value>) ->
         out.push(show_message(MESSAGE_WARNING, &format!("nlint: {message}")));
     }
     setup.failures_seen = p.failures().len();
+    (diagnostics, wants_types)
+}
+
+/// `diagnostics` of `old` moved to `new`: the common prefix and suffix of the two texts did
+/// not change; a diagnostic after the edited region is shifted by the change in length, one
+/// that touches it is dropped. Fixes are dropped: carried diagnostics are never offered as
+/// code actions.
+fn carry(old: &str, new: &str, diagnostics: &[Reported]) -> Vec<Reported> {
+    let (a, b) = (old.as_bytes(), new.as_bytes());
+    let mut prefix = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    while !old.is_char_boundary(prefix) || !new.is_char_boundary(prefix) {
+        prefix -= 1;
+    }
+    let room = a.len().min(b.len()) - prefix;
+    let mut suffix = a
+        .iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take(room)
+        .take_while(|(x, y)| x == y)
+        .count();
+    while !old.is_char_boundary(a.len() - suffix) || !new.is_char_boundary(b.len() - suffix) {
+        suffix -= 1;
+    }
+    let (Ok(start), Ok(old_end), Ok(new_end)) = (
+        u32::try_from(prefix),
+        u32::try_from(a.len() - suffix),
+        u32::try_from(b.len() - suffix),
+    ) else {
+        return Vec::new();
+    };
+    if old == new {
+        return diagnostics.iter().map(without_fixes).collect();
+    }
     diagnostics
+        .iter()
+        .filter_map(|r| {
+            let span = r.0.span;
+            let moved = if span.end < start {
+                span
+            } else if span.start > old_end {
+                Span {
+                    start: span.start - old_end + new_end,
+                    end: span.end - old_end + new_end,
+                }
+            } else {
+                return None;
+            };
+            let mut r = without_fixes(r);
+            r.0.span = moved;
+            Some(r)
+        })
+        .collect()
+}
+
+fn without_fixes(r: &Reported) -> Reported {
+    let (d, severity) = r;
+    let mut d = d.clone();
+    d.fix = None;
+    d.suggestions.clear();
+    d.labels.clear();
+    (d, *severity)
+}
+
+/// The publish of `doc`: its diagnostics and the carried ones, by position.
+fn publish_doc(uri: &str, doc: &Doc, enc: Encoding) -> Value {
+    let mut all: Vec<&Reported> = doc.diagnostics.iter().chain(&doc.carried).collect();
+    if !doc.carried.is_empty() {
+        all.sort_by_key(|(d, _)| (d.span.start, d.span.end));
+    }
+    let diagnostics = all
+        .into_iter()
+        .filter(|(_, s)| *s != Severity::Off)
+        .map(|r| diagnostic(r, doc, enc))
+        .collect();
+    publish(uri, doc.version, diagnostics)
 }
 
 /// The base directory for files without a config: the nearest directory at or above `dir`
@@ -743,35 +1295,90 @@ pub fn main(args: &[String]) -> u8 {
             }
         }
     }
-    let mut server = Server::new(host::Options {
-        timeout: Some(PLUGIN_TIMEOUT),
-        ..host::Options::default()
+    let interrupt = Interrupt::default();
+    let for_backends = interrupt.clone();
+    let mut server = Server::new(Options {
+        host: host::Options {
+            timeout: Some(PLUGIN_TIMEOUT),
+            ..host::Options::default()
+        },
+        types: Box::new(move |root| {
+            Box::new(RustAnalyzer::start(
+                root,
+                &crate::types::Options {
+                    // Never wait for loading: `poll` asks again later.
+                    ready_timeout: Duration::ZERO,
+                    interrupt: Some(for_backends.clone()),
+                    ..crate::types::Options::default()
+                },
+            ))
+        }),
+        interrupt,
+        debounce: TYPES_DEBOUNCE,
     });
     serve(
         &mut server,
-        &mut io::stdin().lock(),
+        io::BufReader::new(io::stdin()),
         &mut io::stdout().lock(),
     )
 }
 
 /// Runs `server` over framed messages from `input` until `exit` or the end of `input`, and
 /// returns the exit code.
-pub fn serve(server: &mut Server, input: &mut impl BufRead, output: &mut impl Write) -> u8 {
-    loop {
-        let body = match read_message(input) {
-            Ok(Some(body)) => body,
-            Ok(None) => return server.exit_code_on_close(),
-            Err(e) => {
-                eprintln!("nlint lsp: cannot read a message: {e}");
-                return 1;
+///
+/// A reader thread moves messages from `input` into a channel; this thread handles them and,
+/// while none is waiting, runs [`Server::poll`] when [`Server::next_wake`] says. Queued
+/// messages always come first.
+pub fn serve(
+    server: &mut Server,
+    input: impl BufRead + Send + 'static,
+    output: &mut impl Write,
+) -> u8 {
+    let (tx, rx) = mpsc::channel::<io::Result<Option<Vec<u8>>>>();
+    let interrupt = server.interrupt.clone();
+    let reader = std::thread::Builder::new()
+        .name("nlint-lsp-reader".to_string())
+        .spawn(move || {
+            let mut input = input;
+            loop {
+                let item = read_message(&mut input);
+                let last = !matches!(item, Ok(Some(_)));
+                interrupt.arrive();
+                if tx.send(item).is_err() || last {
+                    return;
+                }
             }
+        });
+    if let Err(e) = reader {
+        eprintln!("nlint lsp: cannot start the reader thread: {e}");
+        return 1;
+    }
+    loop {
+        let item = match server.next_wake() {
+            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
         };
-        let replies = match json::parse_bytes(&body) {
-            Ok(message) => server.handle(&message),
-            Err(e) => vec![response(
-                &Value::Null,
-                Err((code::PARSE_ERROR, format!("invalid JSON: {e}"))),
-            )],
+        let replies = match item {
+            Ok(item) => {
+                server.interrupt.take();
+                let body = match item {
+                    Ok(Some(body)) => body,
+                    Ok(None) => return server.exit_code_on_close(),
+                    Err(e) => {
+                        eprintln!("nlint lsp: cannot read a message: {e}");
+                        return 1;
+                    }
+                };
+                match json::parse_bytes(&body) {
+                    Ok(message) => server.handle(&message),
+                    Err(e) => vec![response(
+                        &Value::Null,
+                        Err((code::PARSE_ERROR, format!("invalid JSON: {e}"))),
+                    )],
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => server.poll(),
+            Err(RecvTimeoutError::Disconnected) => return server.exit_code_on_close(),
         };
         for reply in replies {
             if let Err(e) = write_message(output, reply.to_json().as_bytes()) {

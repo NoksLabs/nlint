@@ -6,10 +6,39 @@ mod rust_analyzer;
 pub mod text;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub use rust_analyzer::{Options, RustAnalyzer};
 
 use crate::engine::Span;
+
+/// Says that the language server has a client message waiting, so that a backend can give up
+/// a batch of answers early (`nlint lsp`). Two shared counters: the thread that reads the
+/// client bumps `arrived` before it queues a message, the loop bumps `taken` for each one it
+/// takes. Clones share the counters.
+#[derive(Clone, Debug, Default)]
+pub struct Interrupt {
+    arrived: Arc<AtomicUsize>,
+    taken: Arc<AtomicUsize>,
+}
+
+impl Interrupt {
+    /// A message is about to be queued.
+    pub fn arrive(&self) {
+        self.arrived.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A queued message was taken.
+    pub fn take(&self) {
+        self.taken.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Whether a message is waiting.
+    pub fn is_set(&self) -> bool {
+        self.arrived.load(Ordering::SeqCst) != self.taken.load(Ordering::SeqCst)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Readiness {

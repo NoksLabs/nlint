@@ -427,6 +427,15 @@ impl Types {
         }
     }
 
+    /// The backend, started or not, for the next session (`nlint lsp` keeps one per
+    /// workspace across lints). `None` when there is none.
+    pub fn into_backend(mut self) -> Option<Box<dyn TypeBackend>> {
+        match self.start.take() {
+            Some(start) => Some(start()),
+            None => self.backend.take(),
+        }
+    }
+
     /// After a lint pass over a file: checks that the backend is still usable. If it is not, the type-aware `rules` count as skipped and types stay off.
     ///
     /// Returns whether the type answers for this file can be trusted: false when the backend
@@ -533,6 +542,15 @@ impl Types {
         }
         Some(note)
     }
+}
+
+/// Whether `settings` enable a plugin rule that needs types.
+pub fn needs_types(registry: &Registry, settings: &Settings) -> bool {
+    registry.rules.iter().any(|r| {
+        matches!(r.check, Check::Plugin)
+            && r.meta.needs.types
+            && settings.severity(registry, &r.meta.name) != Severity::Off
+    })
 }
 
 /// Runs the plugin rules over `tree` (the merged tree). `matches` answers `ctx.matches`; its

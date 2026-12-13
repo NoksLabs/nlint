@@ -1,0 +1,28 @@
+# Two passes per lint: the fast pass publishes at once without the type-aware rule (and does
+# not report its directive as unused); the typed pass publishes the full set.
+backend loading 1
+initialize utf-8
+open src/lib.rs
+# Starts the backend, which is still loading: nothing is sent.
+idle
+# Ready: the typed pass reports `typed/call` and the directive that suppresses nothing.
+idle
+# An edit away from them: the fast pass carries both over, one line down.
+change src/lib.rs lib.rs.2
+# Carried diagnostics are not offered as quick fixes.
+actions src/lib.rs
+idle
+# After the typed pass, its fix is offered.
+actions src/lib.rs
+apply 1
+# The fix touched the call: nothing is carried over.
+idle
+# Edits in another buffer: one typed pass on the latest text, given to the backend first.
+open src/other.rs
+change src/other.rs other.rs.2
+change src/other.rs other.rs.3
+idle
+idle
+close src/other.rs
+shutdown
+exit

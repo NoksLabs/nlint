@@ -1,0 +1,147 @@
+# nlint lsp with a real rust-analyzer: the typed pass follows unsaved text. After the change,
+# which is never saved, `n` is an `Option` and `n.unwrap()` gets `unwrap/option-unwrap`.
+>>> initialize utf-8
+<<< {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "capabilities": {
+      "positionEncoding": "utf-8",
+      "textDocumentSync": {"openClose":true,"change":1,"save":{"includeText":false}},
+      "codeActionProvider": {"codeActionKinds":["quickfix"]}
+    },
+    "serverInfo": {"name":"nlint","version":"<version>"}
+  }
+}
+>>> open src/lib.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 1,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":2,"character":10},"end":{"line":2,"character":16}},
+        "severity": 2,
+        "code": "unwrap/any-unwrap",
+        "source": "nlint",
+        "message": "`unwrap()` call"
+      },
+      {
+        "range": {"start":{"line":7,"character":6},"end":{"line":7,"character":12}},
+        "severity": 2,
+        "code": "unwrap/any-unwrap",
+        "source": "nlint",
+        "message": "`unwrap()` call"
+      }
+    ]
+  }
+}
+>>> wait-types
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 1,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":2,"character":10},"end":{"line":2,"character":16}},
+        "severity": 2,
+        "code": "unwrap/any-unwrap",
+        "source": "nlint",
+        "message": "`unwrap()` call"
+      },
+      {
+        "range": {"start":{"line":2,"character":10},"end":{"line":2,"character":16}},
+        "severity": 1,
+        "code": "unwrap/option-unwrap",
+        "source": "nlint",
+        "message": "`unwrap()` on `Option<u8>`; handle `None` or use `expect`"
+      },
+      {
+        "range": {"start":{"line":7,"character":6},"end":{"line":7,"character":12}},
+        "severity": 2,
+        "code": "unwrap/any-unwrap",
+        "source": "nlint",
+        "message": "`unwrap()` call"
+      }
+    ]
+  }
+}
+>>> change src/lib.rs lib.rs.2
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 2,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":2,"character":10},"end":{"line":2,"character":16}},
+        "severity": 2,
+        "code": "unwrap/any-unwrap",
+        "source": "nlint",
+        "message": "`unwrap()` call"
+      },
+      {
+        "range": {"start":{"line":2,"character":10},"end":{"line":2,"character":16}},
+        "severity": 1,
+        "code": "unwrap/option-unwrap",
+        "source": "nlint",
+        "message": "`unwrap()` on `Option<u8>`; handle `None` or use `expect`"
+      },
+      {
+        "range": {"start":{"line":7,"character":6},"end":{"line":7,"character":12}},
+        "severity": 2,
+        "code": "unwrap/any-unwrap",
+        "source": "nlint",
+        "message": "`unwrap()` call"
+      }
+    ]
+  }
+}
+>>> wait-types
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 2,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":2,"character":10},"end":{"line":2,"character":16}},
+        "severity": 2,
+        "code": "unwrap/any-unwrap",
+        "source": "nlint",
+        "message": "`unwrap()` call"
+      },
+      {
+        "range": {"start":{"line":2,"character":10},"end":{"line":2,"character":16}},
+        "severity": 1,
+        "code": "unwrap/option-unwrap",
+        "source": "nlint",
+        "message": "`unwrap()` on `Option<u8>`; handle `None` or use `expect`"
+      },
+      {
+        "range": {"start":{"line":7,"character":6},"end":{"line":7,"character":12}},
+        "severity": 2,
+        "code": "unwrap/any-unwrap",
+        "source": "nlint",
+        "message": "`unwrap()` call"
+      },
+      {
+        "range": {"start":{"line":7,"character":6},"end":{"line":7,"character":12}},
+        "severity": 1,
+        "code": "unwrap/option-unwrap",
+        "source": "nlint",
+        "message": "`unwrap()` on `Option<u32>`; handle `None` or use `expect`"
+      }
+    ]
+  }
+}
+>>> shutdown
+<<< {"jsonrpc":"2.0","id":2,"result":null}
+>>> exit
+exit code: 0

@@ -1,0 +1,9 @@
+# A client message that arrives while the typed pass waits for answers: the result is dropped
+# and the pass runs again at the next poll.
+backend interrupt-at 1
+initialize utf-8
+open src/lib.rs
+idle
+idle
+shutdown
+exit

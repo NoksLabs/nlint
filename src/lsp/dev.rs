@@ -22,16 +22,42 @@
 //! send JSON                           any message, as written
 //! shutdown                            the `shutdown` request
 //! exit                                the `exit` notification
+//! backend ready|unavailable           the fake type backend for later starts: ready at once,
+//! backend loading|exit-after|interrupt-at N
+//!                                     or unavailable; `loading N`: its first N readiness
+//!                                     checks answer `Loading`; `exit-after N`: it exits after
+//!                                     N answers; `interrupt-at N`: a client message arrives
+//!                                     at its Nth answer
+//! idle                                one `Server::poll()`; when a client message arrived
+//!                                     meanwhile, prints `(interrupted: …)` and takes it
+//! wait-types [SECS]                   polls every 50 ms until no backend is loading and no
+//!                                     typed pass is due (default 180 s); fails on timeout
 //! ```
+//!
+//! Without a `backend` step, type backends are the real rust-analyzer, as in `nlint lsp`.
+//! Typed passes are due at once (no debounce). The fake backend's log (its queries, and the
+//! texts it was given and handed back) is printed after `types:` at the end.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
-use super::server::{PLUGIN_TIMEOUT, Server};
+use super::server::{Options, PLUGIN_TIMEOUT, Server};
 use crate::host;
+use crate::host::dev::{FakeTypes, Log, Unavailable, push_log};
 use crate::json::{self, Value};
 use crate::types::text::{self, LineIndex};
+use crate::types::{Interrupt, RustAnalyzer, TypeBackend};
+
+/// The fake type backend that later starts get.
+#[derive(Clone)]
+enum Fake {
+    Types(Box<FakeTypes>),
+    Unavailable,
+}
 
 pub fn run(args: &[String]) -> u8 {
     let mut dir = None;
@@ -125,22 +151,51 @@ struct Session {
     /// The file and the actions of the last `actions` step.
     last_actions: Option<(String, Vec<Value>)>,
     out: String,
+    /// What the server's backend factory starts; `None`: rust-analyzer.
+    fake: Rc<RefCell<Option<Fake>>>,
+    log: Log,
+    interrupt: Interrupt,
 }
 
 impl Session {
     fn new(dir: &Path) -> Session {
+        let fake: Rc<RefCell<Option<Fake>>> = Rc::default();
+        let interrupt = Interrupt::default();
+        let (spec, for_backends) = (Rc::clone(&fake), interrupt.clone());
+        let types = move |root: &Path| -> Box<dyn TypeBackend> {
+            match spec.borrow().clone() {
+                Some(Fake::Types(f)) => f,
+                Some(Fake::Unavailable) => Box::new(Unavailable),
+                None => Box::new(RustAnalyzer::start(
+                    root,
+                    &crate::types::Options {
+                        ready_timeout: Duration::ZERO,
+                        interrupt: Some(for_backends.clone()),
+                        ..crate::types::Options::default()
+                    },
+                )),
+            }
+        };
         Session {
             dir: dir.to_path_buf(),
             root: text::path_to_uri(dir),
-            server: Server::new(host::Options {
-                timeout: Some(PLUGIN_TIMEOUT),
-                forward_stderr: Some(false),
-                ..host::Options::default()
+            server: Server::new(Options {
+                host: host::Options {
+                    timeout: Some(PLUGIN_TIMEOUT),
+                    forward_stderr: Some(false),
+                    ..host::Options::default()
+                },
+                types: Box::new(types),
+                interrupt: interrupt.clone(),
+                debounce: Duration::ZERO,
             }),
             next_id: 1,
             docs: HashMap::new(),
             last_actions: None,
             out: String::new(),
+            fake,
+            log: Log::default(),
+            interrupt,
         }
     }
 
@@ -160,12 +215,32 @@ impl Session {
             self.step(line)?;
             if let Some(code) = self.server.exit_code() {
                 self.out.push_str(&format!("exit code: {code}\n"));
-                return Ok(self.out);
+                return Ok(self.finish());
             }
         }
         self.out
             .push_str("server still running at the end of the session\n");
-        Ok(self.out)
+        Ok(self.finish())
+    }
+
+    /// The output with the fake backend's log. The server is dropped first, so that what
+    /// its backends do when they stop is logged too.
+    fn finish(self) -> String {
+        let Session {
+            server,
+            mut out,
+            log,
+            ..
+        } = self;
+        drop(server);
+        push_log(&mut out, &log);
+        out
+    }
+
+    /// Prints the messages `poll` sent.
+    fn poll(&mut self) {
+        let replies = self.server.poll();
+        self.print(&replies);
     }
 
     fn uri(&self, file: &str) -> String {
@@ -289,6 +364,57 @@ impl Session {
             ("exit", []) => {
                 self.send(&notification("exit", Value::Null));
             }
+            ("backend", [kind, n @ ..]) => {
+                let number = || -> Result<usize, String> {
+                    match n {
+                        [n] => n.parse().map_err(|_| format!("bad step: {line}")),
+                        _ => Err(format!("bad step: {line}")),
+                    }
+                };
+                let mut fake = FakeTypes::default();
+                fake.dir = self.dir.clone();
+                fake.log = Rc::clone(&self.log);
+                fake.log_sync = true;
+                match *kind {
+                    "ready" if n.is_empty() => {}
+                    "unavailable" if n.is_empty() => {
+                        *self.fake.borrow_mut() = Some(Fake::Unavailable);
+                        return Ok(());
+                    }
+                    "loading" => fake.loading = number()?,
+                    "exit-after" => fake.exit_after = Some(number()?),
+                    "interrupt-at" => {
+                        fake.interrupt_at = Some((number()?, self.interrupt.clone()));
+                    }
+                    _ => return Err(format!("bad step: {line}")),
+                }
+                *self.fake.borrow_mut() = Some(Fake::Types(Box::new(fake)));
+            }
+            ("idle", []) => {
+                self.poll();
+                if self.interrupt.is_set() {
+                    self.out.push_str("(interrupted: the result was dropped)\n");
+                    self.interrupt.take();
+                }
+            }
+            ("wait-types", secs) => {
+                let secs: u64 = match secs {
+                    [] => 180,
+                    [s] => s.parse().map_err(|_| format!("bad step: {line}"))?,
+                    _ => return Err(format!("bad step: {line}")),
+                };
+                let deadline = Instant::now() + Duration::from_secs(secs);
+                loop {
+                    self.poll();
+                    if self.server.types_settled() {
+                        break;
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(format!("wait-types: not settled after {secs}s"));
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
             _ => return Err(format!("bad step: {line}")),
         }
         Ok(())
@@ -330,14 +456,18 @@ impl Session {
     /// Sends `message` and prints the replies.
     fn send(&mut self, message: &Value) -> Vec<Value> {
         let replies = self.server.handle(message);
-        for r in &replies {
+        self.print(&replies);
+        replies
+    }
+
+    fn print(&mut self, replies: &[Value]) {
+        for r in replies {
             // Normalize first, then lay out: the line breaks must not depend on the length of
             // the temporary path.
             let mut shown = String::new();
             pretty(&self.normalize(r), 0, &mut shown);
             self.out.push_str(&format!("<<< {shown}\n"));
         }
-        replies
     }
 }
 
