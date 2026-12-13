@@ -149,6 +149,12 @@ impl<'t> Parser<'t> {
         }
     }
 
+    /// Whether the `n`th token is an identifier or a keyword. Unlike [`Parser::nth`], `n` has no
+    /// upper bound (nlint addition, for the keys of macro bodies).
+    pub(crate) fn nth_at_any_identifier(&self, n: usize) -> bool {
+        self.kind_at(self.pos + n).is_any_identifier()
+    }
+
     /// Consumes the next token if it is `kind`.
     pub(crate) fn eat(&mut self, kind: SyntaxKind) -> bool {
         if !self.at(kind) {

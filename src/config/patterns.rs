@@ -26,7 +26,7 @@ use crate::pattern::{Pattern, PatternError, PatternRule, Relation, RuleObj, Stop
 use crate::syntax::{Kind, MacroPaths, SyntaxKind};
 
 /// Parses the `patterns` value. `src` is the whole config text, for error positions.
-/// `macros` are the configured `exprArgs` macros, overlaid in patterns as in source files.
+/// `macros` are the configured `macros` (by body shape), overlaid in patterns as in source files.
 pub fn parse(v: &Value, src: &str, macros: &MacroPaths) -> Result<Vec<Arc<PatternRule>>, String> {
     let Value::Array(items) = v else {
         return Err("`patterns`: expected an array".to_string());

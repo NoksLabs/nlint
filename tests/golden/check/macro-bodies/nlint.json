@@ -1,0 +1,20 @@
+{
+  "macros": {
+    "logArgs": ["log::info", "tracing::debug"],
+    "json": ["serde_json::json"],
+    "message": ["objc2::msg_send"],
+    "stmts": ["defer"],
+    "holes": ["html"]
+  },
+  "rules": { "nlint/unwrap-used": "warn", "nlint/flow-demo-map-unwrap": "warn" },
+  "patterns": [
+    { "id": "local/target", "pattern": "log::info!(target: $T, $$$A)", "message": "target `$T`" },
+    { "id": "local/id", "pattern": "json!({ $$$A, \"id\": $V, $$$B })", "message": "id is `$V`" },
+    { "id": "local/frame", "pattern": "msg_send![$O, setFrame: $R, $$$REST]", "message": "frame `$R` on `$O`" },
+    { "id": "local/field", "pattern": "tracing::debug!($$$A, user.id = $V, $$$B)", "message": "user id `$V`" },
+    { "id": "local/hole", "pattern": "html! { <p>{ $E }</p> }", "message": "hole `$E`" },
+    { "id": "local/tl", "kind": "STATIC", "inside": { "kind": "MACRO_CALL", "stopBy": "end" }, "message": "thread local" },
+    { "id": "local/sel", "pattern": "msg_send![$O, $SEL]", "message": "unary `$SEL`" },
+    { "id": "local/null", "pattern": "json!({ $$$A, $K: [$$$B, null, $$$C], $$$D })", "message": "null in `$K`" }
+  ]
+}

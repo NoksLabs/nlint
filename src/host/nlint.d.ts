@@ -37,8 +37,8 @@ declare module "nlint" {
 
   /**
    * A syntax node. Kinds are rust-analyzer kind names in PascalCase (`MethodCallExpr`).
-   * The tree includes the parsed arguments of known macros (`assert!`, `println!`, `vec!`, and
-   * `macros.exprArgs` in nlint.json) as the last child of their `MacroCall`.
+   * The tree includes the parsed bodies of known macros (`assert!`, `println!`, `vec!`, and the
+   * macros listed under `macros` in nlint.json) as the last child of their `MacroCall`.
    */
   export interface SyntaxNode extends Span {
     readonly id: number;
