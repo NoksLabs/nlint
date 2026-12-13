@@ -127,11 +127,7 @@ fn f() -> i32 {
 <<< {
   "jsonrpc": "2.0",
   "method": "textDocument/publishDiagnostics",
-  "params": {
-    "uri": "${ROOT}/src/lib.rs",
-    "version": 3,
-    "diagnostics": []
-  }
+  "params": {"uri":"${ROOT}/src/lib.rs","version":3,"diagnostics":[]}
 }
 # A request for other kinds gets no quick fixes.
 >>> send {"jsonrpc":"2.0","id":"src","method":"textDocument/codeAction","params":{"textDocument":{"uri":"${ROOT}/src/lib.rs"},"range":{"start":{"line":0,"character":0},"end":{"line":9,"character":0}},"context":{"diagnostics":[],"only":["source.organizeImports"]}}}

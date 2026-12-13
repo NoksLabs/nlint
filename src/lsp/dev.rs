@@ -331,20 +331,49 @@ impl Session {
     fn send(&mut self, message: &Value) -> Vec<Value> {
         let replies = self.server.handle(message);
         for r in &replies {
+            // Normalize first, then lay out: the line breaks must not depend on the length of
+            // the temporary path.
             let mut shown = String::new();
-            pretty(r, 0, &mut shown);
-            let shown = shown.replace(&self.root, "${ROOT}");
-            // Paths come back with the platform's separators or, from the config loader, `/`.
-            let dir = self.dir.to_string_lossy().into_owned();
-            let shown = shown
-                .replace(&dir, "<dir>")
-                .replace(&dir.replace('\\', "/"), "<dir>");
-            // The server's version changes with every release.
-            let version = format!("\"version\":\"{}\"", env!("CARGO_PKG_VERSION"));
-            let shown = shown.replace(&version, "\"version\":\"<version>\"");
+            pretty(&self.normalize(r), 0, &mut shown);
             self.out.push_str(&format!("<<< {shown}\n"));
         }
         replies
+    }
+}
+
+impl Session {
+    /// `r` with the machine-specific parts of strings and keys replaced: the root URI by
+    /// `${ROOT}`, the copy's path by `<dir>` (with the platform's separators or, as the config
+    /// loader shows it, `/`) and the server's version by `<version>`.
+    fn normalize(&self, v: &Value) -> Value {
+        let dir = self.dir.to_string_lossy().into_owned();
+        let text = |s: &str| {
+            s.replace(&self.root, "${ROOT}")
+                .replace(&dir, "<dir>")
+                .replace(&dir.replace('\\', "/"), "<dir>")
+        };
+        match v {
+            Value::String(s) => Value::String(text(s)),
+            Value::Array(items) => Value::Array(items.iter().map(|i| self.normalize(i)).collect()),
+            Value::Object(members) => Value::Object(
+                members
+                    .iter()
+                    .map(|(k, v)| {
+                        let v = match v {
+                            // The release changes with every version.
+                            Value::String(s)
+                                if k == "version" && s == env!("CARGO_PKG_VERSION") =>
+                            {
+                                Value::from("<version>")
+                            }
+                            _ => self.normalize(v),
+                        };
+                        (text(k), v)
+                    })
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
     }
 }
 

@@ -24,40 +24,25 @@
 <<< {
   "jsonrpc": "2.0",
   "method": "textDocument/publishDiagnostics",
-  "params": {
-    "uri": "${ROOT}/src/a.rs",
-    "version": 1,
-    "diagnostics": []
-  }
+  "params": {"uri":"${ROOT}/src/a.rs","version":1,"diagnostics":[]}
 }
 >>> save src/a.rs
 <<< {
   "jsonrpc": "2.0",
   "method": "textDocument/publishDiagnostics",
-  "params": {
-    "uri": "${ROOT}/src/a.rs",
-    "version": 1,
-    "diagnostics": []
-  }
+  "params": {"uri":"${ROOT}/src/a.rs","version":1,"diagnostics":[]}
 }
 >>> copy nlint.json.2 nlint.json
 >>> save src/a.rs
 <<< {
   "jsonrpc": "2.0",
   "method": "window/showMessage",
-  "params": {
-    "type": 1,
-    "message": "nlint: <dir>/nlint.json: cannot find plugin `./missing.ts`"
-  }
+  "params": {"type":1,"message":"nlint: <dir>/nlint.json: cannot find plugin `./missing.ts`"}
 }
 <<< {
   "jsonrpc": "2.0",
   "method": "textDocument/publishDiagnostics",
-  "params": {
-    "uri": "${ROOT}/src/a.rs",
-    "version": 1,
-    "diagnostics": []
-  }
+  "params": {"uri":"${ROOT}/src/a.rs","version":1,"diagnostics":[]}
 }
 >>> copy nlint.json.3 nlint.json
 >>> save src/a.rs

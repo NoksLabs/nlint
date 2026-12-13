@@ -15,21 +15,13 @@
 <<< {
   "jsonrpc": "2.0",
   "method": "textDocument/publishDiagnostics",
-  "params": {
-    "uri": "${ROOT}/src/a.rs",
-    "version": 1,
-    "diagnostics": []
-  }
+  "params": {"uri":"${ROOT}/src/a.rs","version":1,"diagnostics":[]}
 }
 >>> open src/b.rs
 <<< {
   "jsonrpc": "2.0",
   "method": "textDocument/publishDiagnostics",
-  "params": {
-    "uri": "${ROOT}/src/b.rs",
-    "version": 1,
-    "diagnostics": []
-  }
+  "params": {"uri":"${ROOT}/src/b.rs","version":1,"diagnostics":[]}
 }
 # A new config, with a plugin: the next lint loads it and lints both open files again.
 >>> copy nlint.json.2 nlint.json

@@ -70,10 +70,6 @@ fn main() {
 <<< {
   "jsonrpc": "2.0",
   "method": "textDocument/publishDiagnostics",
-  "params": {
-    "uri": "${ROOT}/src/a.rs",
-    "version": 2,
-    "diagnostics": []
-  }
+  "params": {"uri":"${ROOT}/src/a.rs","version":2,"diagnostics":[]}
 }
 server still running at the end of the session

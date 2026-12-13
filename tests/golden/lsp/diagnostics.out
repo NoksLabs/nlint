@@ -113,19 +113,12 @@
 <<< {
   "jsonrpc": "2.0",
   "method": "textDocument/publishDiagnostics",
-  "params": {
-    "uri": "${ROOT}/generated/g.rs",
-    "version": 1,
-    "diagnostics": []
-  }
+  "params": {"uri":"${ROOT}/generated/g.rs","version":1,"diagnostics":[]}
 }
 >>> close src/a.rs
 <<< {
   "jsonrpc": "2.0",
   "method": "textDocument/publishDiagnostics",
-  "params": {
-    "uri": "${ROOT}/src/a.rs",
-    "diagnostics": []
-  }
+  "params": {"uri":"${ROOT}/src/a.rs","diagnostics":[]}
 }
 server still running at the end of the session
