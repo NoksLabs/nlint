@@ -311,16 +311,37 @@ pub fn lint_with(doc: &Doc<'_>, rule: &PatternRule, index: &NodeIndex) -> Vec<Di
         .collect()
 }
 
-/// Replaces `$NAME` in `message` with the captured text (longest names first).
+/// Replaces `$NAME` and `$$$NAME` in `message` with the captured text, in one pass from the
+/// left, so captured text is never interpolated again. At each `$` the longest captured name
+/// that follows (after `$$$`, else after `$`) wins; any other `$` is kept as written, so a
+/// literal `$$` or an unknown `$NAME` stays in the message.
 pub fn interpolate(message: &str, m: &Match, doc: &Doc<'_>) -> String {
-    let mut caps: Vec<&(String, Capture)> = m.captures.iter().collect();
-    caps.sort_by_key(|(n, _)| std::cmp::Reverse(n.len()));
-    let mut out = message.to_string();
-    for (name, cap) in caps {
-        let key = format!("${name}");
-        if out.contains(&key) {
-            out = out.replace(&key, doc.capture_text(cap));
+    let longest = |rest: &str| {
+        m.captures
+            .iter()
+            .filter(|(name, _)| rest.starts_with(name.as_str()))
+            .max_by_key(|(name, _)| name.len())
+    };
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(i) = rest.find('$') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let found = rest
+            .strip_prefix("$$$")
+            .and_then(|r| longest(r).map(|c| (c, 3)))
+            .or_else(|| longest(&rest[1..]).map(|c| (c, 1)));
+        match found {
+            Some(((name, cap), dollars)) => {
+                out.push_str(doc.capture_text(cap));
+                rest = &rest[dollars + name.len()..];
+            }
+            None => {
+                out.push('$');
+                rest = &rest[1..];
+            }
         }
     }
+    out.push_str(rest);
     out
 }

@@ -792,7 +792,7 @@ pub fn dev(args: &[String]) -> u8 {
     let Some(file) = file else { return dev_usage() };
     match read(&file) {
         Ok(src) => {
-            print!("{}", render_case(&src));
+            out!("{}", render_case(&src));
             0
         }
         Err(e) => {

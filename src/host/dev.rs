@@ -97,14 +97,14 @@ pub fn run(args: &[String]) -> u8 {
         let actual = match run_case(case) {
             Ok(s) => s,
             Err(e) => {
-                println!("FAIL {}: {e}", case.display());
+                outln!("FAIL {}: {e}", case.display());
                 failed += 1;
                 continue;
             }
         };
         if bless {
             if let Err(e) = fs::write(&expected_path, &actual) {
-                println!("FAIL {}: cannot write: {e}", expected_path.display());
+                outln!("FAIL {}: cannot write: {e}", expected_path.display());
                 failed += 1;
             }
             continue;
@@ -114,14 +114,14 @@ pub fn run(args: &[String]) -> u8 {
             .unwrap_or_default();
         if expected != actual {
             failed += 1;
-            println!(
+            outln!(
                 "FAIL {}\n--- expected\n{expected}--- actual\n{actual}---",
                 case.display()
             );
         }
     }
     let verb = if bless { "blessed" } else { "passed" };
-    println!(
+    outln!(
         "{} {verb}, {failed} failed ({})",
         cases.len() - failed,
         dir.display()
@@ -313,7 +313,7 @@ pub fn dts(args: &[String]) -> u8 {
     match args {
         [] => {
             let (ok, message) = dts_check(super::DTS);
-            print!("{message}");
+            out!("{message}");
             u8::from(!ok)
         }
         [flag, file] if flag == "--write" => {
@@ -329,14 +329,14 @@ pub fn dts(args: &[String]) -> u8 {
                 return 2;
             };
             if new == text {
-                println!("{file} is up to date");
+                outln!("{file} is up to date");
                 return 0;
             }
             if let Err(e) = fs::write(file, new) {
                 eprintln!("nlint: cannot write {file}: {e}");
                 return 2;
             }
-            println!("updated {file}");
+            outln!("updated {file}");
             0
         }
         _ => {

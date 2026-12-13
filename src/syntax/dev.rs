@@ -103,7 +103,7 @@ fn run_dump(path: &Path, opts: &Options) -> u8 {
         .or_else(|| edition_for_file(path))
         .unwrap_or_else(|| edition_from_header(&text));
     if opts.tokens {
-        print!("{}", dump::tokens(&text, &lexer::lex(&text, edition)));
+        out!("{}", dump::tokens(&text, &lexer::lex(&text, edition)));
         return 0;
     }
     let macros = match macros_from_header(&text) {
@@ -115,9 +115,9 @@ fn run_dump(path: &Path, opts: &Options) -> u8 {
     };
     let parse = parse_with(text, edition, &macros);
     if opts.overlay {
-        print!("{}", dump::tree_with_overlay(&parse));
+        out!("{}", dump::tree_with_overlay(&parse));
     } else {
-        print!("{}", dump::tree(&parse));
+        out!("{}", dump::tree(&parse));
     }
     0
 }
@@ -204,13 +204,13 @@ fn run_corpus(root: &Path, opts: &Options) -> u8 {
                 Ok(t) => t,
                 Err(_) => {
                     unreadable += 1;
-                    println!("{}: skipped, not UTF-8", file.display());
+                    outln!("{}: skipped, not UTF-8", file.display());
                     continue;
                 }
             },
             Err(e) => {
                 unreadable += 1;
-                println!("{}: cannot read: {e}", file.display());
+                outln!("{}: cannot read: {e}", file.display());
                 continue;
             }
         };
@@ -233,7 +233,7 @@ fn run_corpus(root: &Path, opts: &Options) -> u8 {
         elapsed += start.elapsed();
         let Ok((parsed, index)) = parsed else {
             panics += 1;
-            println!("{}: the parser panicked", file.display());
+            outln!("{}: the parser panicked", file.display());
             continue;
         };
 
@@ -243,7 +243,7 @@ fn run_corpus(root: &Path, opts: &Options) -> u8 {
             .and_then(|()| check_index(&parsed.tree, &index))
         {
             round_trip_failures += 1;
-            println!("{}: round trip failed: {msg}", file.display());
+            outln!("{}: round trip failed: {msg}", file.display());
         }
 
         let rel = file.strip_prefix(root).unwrap_or(file);
@@ -254,7 +254,7 @@ fn run_corpus(root: &Path, opts: &Options) -> u8 {
             tally.files_with_errors += 1;
             tally.errors += parsed.errors.len();
             let src = &parsed.tree.source;
-            println!(
+            outln!(
                 "{}: {} error(s){}",
                 file.display(),
                 parsed.errors.len(),
@@ -262,7 +262,7 @@ fn run_corpus(root: &Path, opts: &Options) -> u8 {
             );
             for e in parsed.errors.iter().take(5) {
                 let (line, col) = line_col(src, e.offset as usize);
-                println!("  {line}:{col}: {}", e.message);
+                outln!("  {line}:{col}: {}", e.message);
             }
         }
     }
@@ -274,25 +274,29 @@ fn run_corpus(root: &Path, opts: &Options) -> u8 {
         0.0
     };
     let editions: Vec<String> = editions.iter().map(|(y, n)| format!("{y}: {n}")).collect();
-    println!("---");
-    println!(
+    outln!("---");
+    outln!(
         "files: {} ({} bytes), editions {{{}}}",
         files.len(),
         bytes,
         editions.join(", ")
     );
-    println!(
+    outln!(
         "outside vendor/: {} files, {} with errors, {} errors",
-        main.files, main.files_with_errors, main.errors
+        main.files,
+        main.files_with_errors,
+        main.errors
     );
-    println!(
+    outln!(
         "vendor/: {} files, {} with errors, {} errors",
-        vendor.files, vendor.files_with_errors, vendor.errors
+        vendor.files,
+        vendor.files_with_errors,
+        vendor.errors
     );
-    println!(
+    outln!(
         "round-trip failures: {round_trip_failures}; parser panics: {panics}; unreadable: {unreadable}"
     );
-    println!(
+    outln!(
         "parse time: {:.3} s, throughput: {mbps:.1} MB/s (single thread)",
         secs
     );
@@ -427,7 +431,7 @@ fn run_golden(dir: &Path, bless: bool) -> u8 {
     let (mut ok_total, mut ok_matched, mut err_total, mut err_matched) = (0, 0, 0, 0);
     for (name, suite) in &suites {
         let blocking = !Path::new(name).components().any(|c| c.as_os_str() == "err");
-        println!(
+        outln!(
             "{name}: {}/{} match{}",
             suite.matched,
             suite.total,
@@ -441,24 +445,24 @@ fn run_golden(dir: &Path, bless: bool) -> u8 {
             ok_total += suite.total;
             ok_matched += suite.matched;
             for m in &suite.mismatched {
-                println!("  MISMATCH {m}");
+                outln!("  MISMATCH {m}");
             }
             failed |= !suite.mismatched.is_empty();
         } else {
             err_total += suite.total;
             err_matched += suite.matched;
             for m in &suite.mismatched {
-                println!("  differs {m}");
+                outln!("  differs {m}");
             }
         }
     }
-    println!("---");
-    println!("blocking: {ok_matched}/{ok_total} match");
+    outln!("---");
+    outln!("blocking: {ok_matched}/{ok_total} match");
     if err_total > 0 {
-        println!("error-recovery (not blocking): {err_matched}/{err_total} match");
+        outln!("error-recovery (not blocking): {err_matched}/{err_total} match");
     }
     if blessed > 0 {
-        println!("blessed {blessed} file(s)");
+        outln!("blessed {blessed} file(s)");
     }
     if failed { 1 } else { 0 }
 }

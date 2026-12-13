@@ -78,7 +78,7 @@ pub fn run(args: &[String]) -> u8 {
     };
     let root = root.unwrap_or_else(|| workspace_root(&file));
     let span = Span { start, end };
-    println!("span: {start}..{end} {snippet:?}");
+    outln!("span: {start}..{end} {snippet:?}");
 
     let t0 = Instant::now();
     let mut backend = RustAnalyzer::start(&root, &options);
@@ -87,14 +87,14 @@ pub fn run(args: &[String]) -> u8 {
     }
     let readiness = backend.readiness();
     match &readiness {
-        Readiness::Ready => println!("readiness: ready"),
-        Readiness::Loading => println!("readiness: loading"),
+        Readiness::Ready => outln!("readiness: ready"),
+        Readiness::Loading => outln!("readiness: loading"),
         Readiness::Degraded(why) => {
-            println!("readiness: degraded");
+            outln!("readiness: degraded");
             eprintln!("degraded: {why}");
         }
         Readiness::Unavailable(why) => {
-            println!("readiness: unavailable");
+            outln!("readiness: unavailable");
             eprintln!("unavailable: {why}");
         }
     }
@@ -124,13 +124,13 @@ pub fn run(args: &[String]) -> u8 {
     for q in &queries {
         let answer = backend.query(&file, q);
         match q {
-            Query::TypeOf(_) => println!("type: {}", show(&answer)),
+            Query::TypeOf(_) => outln!("type: {}", show(&answer)),
             Query::Implements { trait_path, .. } => {
-                println!("implements {trait_path}: {}", show(&answer));
+                outln!("implements {trait_path}: {}", show(&answer));
             }
-            Query::TypeDefinition(_) => println!("type definition: {}", show(&answer)),
-            Query::Definition(_) => println!("definition: {}", show(&answer)),
-            Query::Implementations(_) => println!("implementation: {}", show(&answer)),
+            Query::TypeDefinition(_) => outln!("type definition: {}", show(&answer)),
+            Query::Definition(_) => outln!("definition: {}", show(&answer)),
+            Query::Implementations(_) => outln!("implementation: {}", show(&answer)),
         }
     }
     drop(backend);

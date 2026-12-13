@@ -71,7 +71,7 @@ pub fn run(args: &[String]) -> u8 {
     match fs::read_to_string(file) {
         Ok(src) => {
             let edition = edition_for_file(file).unwrap_or(Edition::LATEST);
-            print!("{}", render(&src, edition));
+            out!("{}", render(&src, edition));
             0
         }
         Err(e) => {
@@ -183,21 +183,25 @@ fn count_corpus(paths: &[PathBuf]) -> u8 {
             }
         }
     }
-    println!(
+    outln!(
         "files: {} ({bytes} bytes), unreadable: {unreadable}",
         files.len()
     );
-    println!("flows: {flows}, steps: {steps}, longest flow: {longest} steps");
-    println!(
+    outln!("flows: {flows}, steps: {steps}, longest flow: {longest} steps");
+    outln!(
         "steps by kind: method {}, path {}, call {}, try {}, await {}",
-        kinds[0], kinds[1], kinds[2], kinds[3], kinds[4]
+        kinds[0],
+        kinds[1],
+        kinds[2],
+        kinds[3],
+        kinds[4]
     );
     let pct = if parse_time.is_zero() {
         0.0
     } else {
         100.0 * flow_time.as_secs_f64() / parse_time.as_secs_f64()
     };
-    println!(
+    outln!(
         "parse: {:.3} s, flows: {:.3} s ({pct:.1}% of parse), single thread",
         parse_time.as_secs_f64(),
         flow_time.as_secs_f64()

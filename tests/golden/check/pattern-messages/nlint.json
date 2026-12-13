@@ -1,0 +1,19 @@
+{
+  "patterns": [
+    // No `message`: the default one shows the pattern with `$$$A` interpolated.
+    { "id": "local/wrapper-new", "pattern": "Wrapper::new($$$A)", "severity": "warn" },
+    {
+      "id": "local/log-call",
+      "pattern": "log($LEVEL, $$$ARGS)",
+      "message": "log at `$LEVEL` with `$$$ARGS` (also `$ARGS`); costs $$5, `$UNKNOWN` and `$$$` stay",
+      "severity": "warn"
+    },
+    {
+      // Captured text is not interpolated again.
+      "id": "local/say",
+      "pattern": "say($A, $B)",
+      "message": "say `$A` then `$B`",
+      "severity": "warn"
+    }
+  ]
+}

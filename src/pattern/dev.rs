@@ -67,7 +67,7 @@ pub fn run(args: &[String]) -> u8 {
         }
         None => render_case(&src),
     };
-    print!("{out}");
+    out!("{out}");
     0
 }
 

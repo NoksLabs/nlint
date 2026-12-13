@@ -47,7 +47,7 @@ fn file_command(name: &str, args: &[String], render: fn(&str) -> String) -> u8 {
     };
     match fs::read_to_string(&file) {
         Ok(src) => {
-            print!("{}", render(&src));
+            out!("{}", render(&src));
             0
         }
         Err(e) => {
@@ -313,14 +313,14 @@ pub fn check(args: &[String]) -> u8 {
         let actual = match run_check_case(case) {
             Ok(s) => s,
             Err(e) => {
-                println!("FAIL {}: {e}", case.display());
+                outln!("FAIL {}: {e}", case.display());
                 failed += 1;
                 continue;
             }
         };
         if bless {
             if let Err(e) = fs::write(&expected_path, &actual) {
-                println!("FAIL {}: cannot write: {e}", expected_path.display());
+                outln!("FAIL {}: cannot write: {e}", expected_path.display());
                 failed += 1;
             }
             continue;
@@ -330,14 +330,14 @@ pub fn check(args: &[String]) -> u8 {
             .unwrap_or_default();
         if expected != actual {
             failed += 1;
-            println!(
+            outln!(
                 "FAIL {}\n--- expected\n{expected}--- actual\n{actual}---",
                 case.display()
             );
         }
     }
     let verb = if bless { "blessed" } else { "passed" };
-    println!(
+    outln!(
         "{} {verb}, {failed} failed ({})",
         cases.len() - failed,
         dir.display()

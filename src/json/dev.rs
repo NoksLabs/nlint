@@ -43,7 +43,7 @@ pub fn run(args: &[String]) -> u8 {
     };
     match fs::read_to_string(&file) {
         Ok(src) => {
-            print!("{}", render(&src, jsonc));
+            out!("{}", render(&src, jsonc));
             0
         }
         Err(e) => {
@@ -121,14 +121,14 @@ pub fn run_golden(dir: &Path, bless: bool, render: impl Fn(&Path) -> Result<Stri
         let actual = match render(case) {
             Ok(s) => s,
             Err(e) => {
-                println!("FAIL {}: {e}", case.display());
+                outln!("FAIL {}: {e}", case.display());
                 failed += 1;
                 continue;
             }
         };
         if bless {
             if let Err(e) = fs::write(&expected_path, &actual) {
-                println!("FAIL {}: cannot write: {e}", expected_path.display());
+                outln!("FAIL {}: cannot write: {e}", expected_path.display());
                 failed += 1;
             }
             continue;
@@ -138,12 +138,12 @@ pub fn run_golden(dir: &Path, bless: bool, render: impl Fn(&Path) -> Result<Stri
             .unwrap_or_default();
         if expected != actual {
             failed += 1;
-            println!("FAIL {}", case.display());
+            outln!("FAIL {}", case.display());
             print_diff(&expected, &actual);
         }
     }
     let verb = if bless { "blessed" } else { "passed" };
-    println!(
+    outln!(
         "{} {verb}, {failed} failed ({})",
         cases.len() - failed,
         dir.display()
@@ -164,10 +164,10 @@ fn print_diff(expected: &str, actual: &str) {
             (Some(x), Some(y)) if x == y => {}
             (x, y) => {
                 if let Some(x) = x {
-                    println!("  -{:>4} {x}", i + 1);
+                    outln!("  -{:>4} {x}", i + 1);
                 }
                 if let Some(y) = y {
-                    println!("  +{:>4} {y}", i + 1);
+                    outln!("  +{:>4} {y}", i + 1);
                 }
             }
         }

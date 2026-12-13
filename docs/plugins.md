@@ -774,7 +774,7 @@ The keys of a pattern rule:
 | `stopBy` | In `inside` and `has`: how far to search. `"neighbor"` (the default) checks only the parent or the children, `"end"` goes all the way, and a rule object stops at the first node that matches it, after checking that node. |
 | `files` | Globs relative to the config directory. By default, all files. |
 | `severity` | `"off"`, `"warn"` (the default) or `"error"`. |
-| `message` | The finding's text. `$NAME` is replaced by the captured code. By default, `` matches `<pattern>` ``, or the `id` for a rule without a pattern. |
+| `message` | The finding's text. `$NAME` and `$$$NAME` are replaced by the captured code; any other `$` stays as written. By default, `` matches `<pattern>` ``, or the `id` for a rule without a pattern. |
 
 `inside`, `has` and `not` take `pattern`, `kind`, `inside`, `has` and `not`, so rules nest.
 

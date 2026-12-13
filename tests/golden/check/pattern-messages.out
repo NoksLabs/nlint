@@ -1,0 +1,7 @@
+$ nlint check
+src/lib.rs:2:13: warning[local/wrapper-new]: matches `Wrapper::new(1, "two")`
+src/lib.rs:3:13: warning[local/wrapper-new]: matches `Wrapper::new()`
+src/lib.rs:4:5: warning[local/log-call]: log at `Level::Info` with `"ready", w` (also `"ready", w`); costs $$5, `$UNKNOWN` and `$$$` stay
+src/lib.rs:5:5: warning[local/say]: say `"$B"` then `1`
+4 problems (0 errors, 4 warnings)
+exit: 0
