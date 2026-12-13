@@ -8,6 +8,8 @@ It is private for now and will be open-sourced. Write everything as if it were a
 - **Public repository.** Never name private projects, products, repositories, services, hostnames, customers or
   people in code, docs, commit messages, examples or test data. Use neutral examples. Public open-source projects
   (rustc, rust-analyzer, oxc, ast-grep, TypeScript and similar) may be named and cited.
+  Do not name the application frameworks or codebases nlint is tried on: keep framework examples generic
+  ("a builder-style UI framework", "an async runtime's task handle") and corpus results unnamed.
 - **No crate dependencies.** `Cargo.toml` lists no third-party crates. Only the Rust standard library. Tools that
   ship with the Rust toolchain (`cargo`, `rust-analyzer`) may be run as separate processes.
 - **Stable Rust only.** No nightly features.
