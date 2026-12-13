@@ -1,0 +1,5 @@
+# The diagnostic and the fix start after "é😀": 3 + 4 bytes, 1 + 2 UTF-16 units.
+initialize utf-8
+open src/a.rs
+actions src/a.rs
+apply 0

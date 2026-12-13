@@ -106,6 +106,7 @@ jobs:
           "$bin" dev parse --golden tests/golden/syntax
           "$bin" dev upgrade --golden tests/golden/install/upgrade
           "$bin" dev plugins --golden tests/golden/plugins
+          "$bin" dev lsp --golden tests/golden/lsp
           NLINT_RUST_ANALYZER=/nonexistent "$bin" dev types tests/golden/types/unavailable.rs 37 38 \
             --implements ::core::clone::Clone --locations >"$RUNNER_TEMP/types-unavailable.out"
           diff -u tests/golden/types/unavailable.out "$RUNNER_TEMP/types-unavailable.out"

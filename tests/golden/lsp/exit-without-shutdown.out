@@ -1,0 +1,15 @@
+>>> initialize utf-8
+<<< {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "capabilities": {
+      "positionEncoding": "utf-8",
+      "textDocumentSync": {"openClose":true,"change":1,"save":{"includeText":false}},
+      "codeActionProvider": {"codeActionKinds":["quickfix"]}
+    },
+    "serverInfo": {"name":"nlint","version":"<version>"}
+  }
+}
+>>> exit
+exit code: 1

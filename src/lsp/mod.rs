@@ -5,6 +5,12 @@
 //! stdout and hands them over an mpsc channel, so the child can never block on a full stdout
 //! pipe while we are still writing pipelined requests to its stdin. Requests that the child
 //! sends to us are answered with `null` automatically.
+//!
+//! [`server`] is `nlint lsp`, the language server that editors start, and [`dev`] drives it
+//! from scripted sessions for the goldens.
+
+pub mod dev;
+pub mod server;
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};

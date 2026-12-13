@@ -1,0 +1,10 @@
+# The unused directive has a fix (preferred), dbg! a suggestion. Apply both, one at a time.
+initialize utf-16
+open src/lib.rs
+# Only the first line: the dbg! suggestion is not in range.
+actions src/lib.rs 0:0 0:5
+apply 0
+actions src/lib.rs
+apply 0
+# A request for other kinds gets no quick fixes.
+send {"jsonrpc":"2.0","id":"src","method":"textDocument/codeAction","params":{"textDocument":{"uri":"${ROOT}/src/lib.rs"},"range":{"start":{"line":0,"character":0},"end":{"line":9,"character":0}},"context":{"diagnostics":[],"only":["source.organizeImports"]}}}

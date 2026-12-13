@@ -1,0 +1,13 @@
+initialize utf-8
+open src/a.rs
+open src/b.rs
+# A new config, with a plugin: the next lint loads it and lints both open files again.
+copy nlint.json.2 nlint.json
+change src/a.rs a.rs.2
+# Unchanged files: nothing is loaded again.
+save src/b.rs
+# A plugin file changed: the host restarts with the new code.
+copy calls.ts.2 calls.ts
+save src/b.rs
+shutdown
+exit

@@ -1,0 +1,7 @@
+{
+  "rules": { "nlint/unwrap-used": "error" },
+  "ignore": ["generated/"],
+  "patterns": [
+    { "id": "local/expect", "pattern": "$X.expect($M)", "message": "pattern: `expect` on `$X`", "severity": "warn" }
+  ]
+}

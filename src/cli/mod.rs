@@ -15,8 +15,9 @@ Commands:
   check      Lint files and report diagnostics (check [PATHS] [--fix] [--format text|json] [--config FILE])
   fix        Lint files and apply safe fixes (same as check --fix)
   init       Create nlint.json, tooling/nlint/nlint.d.ts and tooling/nlint/plugins/
+  lsp        Run the language server on stdio, for editors (see docs/editors.md)
   upgrade    Replace this binary with the latest release
-  dev        Developer tools (dev json|glob|config|directives|check|types|parse|pattern|upgrade|plugins|flow|dts ...)
+  dev        Developer tools (dev json|glob|config|directives|check|types|parse|pattern|upgrade|plugins|flow|dts|lsp ...)
 
 Options:
   -h, --help     Print help
@@ -61,6 +62,7 @@ fn dispatch(args: Vec<String>) -> u8 {
         "check" => check::main(&args[1..], false),
         "fix" => check::main(&args[1..], true),
         "init" => crate::host::init_main(&args[1..]),
+        "lsp" => crate::lsp::server::main(&args[1..]),
         "dev" => run_dev(&args[1..]),
         "upgrade" => upgrade::main(&args[1..]),
         other => {
@@ -86,13 +88,14 @@ fn run_dev(args: &[String]) -> u8 {
         Some("plugins") => crate::host::dev::run(rest),
         Some("dts") => crate::host::dev::dts(rest),
         Some("flow") => crate::flow::dev::run(rest),
+        Some("lsp") => crate::lsp::dev::run(rest),
         Some(other) => {
             eprintln!("nlint: unknown dev command `{other}`");
             2
         }
         None => {
             eprintln!(
-                "usage: nlint dev <json|glob|config|directives|check|types|parse|pattern|upgrade|plugins|flow|dts> ..."
+                "usage: nlint dev <json|glob|config|directives|check|types|parse|pattern|upgrade|plugins|flow|dts|lsp> ..."
             );
             2
         }

@@ -1,0 +1,14 @@
+# Before `initialize`: a request gets -32002, a notification is dropped.
+send {"jsonrpc":"2.0","id":"early","method":"textDocument/codeAction","params":{}}
+send {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"${ROOT}/src/a.rs","languageId":"rust","version":1,"text":"fn main() { dbg!(1); }"}}}
+initialize utf-16
+send {"jsonrpc":"2.0","id":"again","method":"initialize","params":{"capabilities":{}}}
+send {"jsonrpc":"2.0","id":7,"method":"textDocument/hover","params":{}}
+send {"jsonrpc":"2.0","id":8,"method":"$/custom","params":{}}
+send {"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":7}}
+open src/a.rs
+shutdown
+# After `shutdown`: requests get InvalidRequest, notifications are ignored.
+send {"jsonrpc":"2.0","id":9,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"${ROOT}/src/a.rs"}}}
+change src/a.rs src/a.rs
+exit

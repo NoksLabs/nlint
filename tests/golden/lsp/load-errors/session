@@ -1,0 +1,8 @@
+# A config that does not load is shown once; its files get no diagnostics until it loads.
+initialize utf-8
+open src/a.rs
+save src/a.rs
+copy nlint.json.2 nlint.json
+save src/a.rs
+copy nlint.json.3 nlint.json
+save src/a.rs

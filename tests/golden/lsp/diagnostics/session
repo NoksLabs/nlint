@@ -1,0 +1,8 @@
+# Built-in, pattern (also inside a macro argument) and directive diagnostics; a syntax error;
+# a file under `ignore`; closing clears the diagnostics.
+initialize utf-8
+open src/a.rs
+change src/a.rs a.rs.broken
+save src/a.rs
+open generated/g.rs
+close src/a.rs

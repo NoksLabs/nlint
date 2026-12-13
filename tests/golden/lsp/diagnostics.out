@@ -1,0 +1,131 @@
+# Built-in, pattern (also inside a macro argument) and directive diagnostics; a syntax error;
+# a file under `ignore`; closing clears the diagnostics.
+>>> initialize utf-8
+<<< {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "capabilities": {
+      "positionEncoding": "utf-8",
+      "textDocumentSync": {"openClose":true,"change":1,"save":{"includeText":false}},
+      "codeActionProvider": {"codeActionKinds":["quickfix"]}
+    },
+    "serverInfo": {"name":"nlint","version":"<version>"}
+  }
+}
+>>> open src/a.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/a.rs",
+    "version": 1,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":1,"character":20},"end":{"line":1,"character":28}},
+        "severity": 1,
+        "code": "nlint/unwrap-used",
+        "source": "nlint",
+        "message": "`unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason"
+      },
+      {
+        "range": {"start":{"line":2,"character":12},"end":{"line":2,"character":33}},
+        "severity": 2,
+        "code": "local/expect",
+        "source": "nlint",
+        "message": "pattern: `expect` on `Some(2)`"
+      },
+      {
+        "range": {"start":{"line":3,"character":12},"end":{"line":3,"character":35}},
+        "severity": 2,
+        "code": "local/expect",
+        "source": "nlint",
+        "message": "pattern: `expect` on `Some(3)`"
+      },
+      {
+        "range": {"start":{"line":4,"character":4},"end":{"line":4,"character":47}},
+        "severity": 2,
+        "code": "unused-directive",
+        "source": "nlint",
+        "message": "unused `nlint-disable-next-line` comment: it suppressed nothing"
+      },
+      {
+        "range": {"start":{"line":6,"character":4},"end":{"line":6,"character":19}},
+        "severity": 2,
+        "code": "nlint/dbg-macro",
+        "source": "nlint",
+        "message": "`dbg!` left in the code"
+      }
+    ]
+  }
+}
+>>> change src/a.rs a.rs.broken
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/a.rs",
+    "version": 2,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":1,"character":20},"end":{"line":1,"character":28}},
+        "severity": 1,
+        "code": "nlint/unwrap-used",
+        "source": "nlint",
+        "message": "`unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason"
+      },
+      {
+        "range": {"start":{"line":1,"character":27},"end":{"line":1,"character":27}},
+        "severity": 2,
+        "code": "parse-error",
+        "source": "nlint",
+        "message": "syntax error: expected expression (2 more in this file)"
+      }
+    ]
+  }
+}
+>>> save src/a.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/a.rs",
+    "version": 2,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":1,"character":20},"end":{"line":1,"character":28}},
+        "severity": 1,
+        "code": "nlint/unwrap-used",
+        "source": "nlint",
+        "message": "`unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason"
+      },
+      {
+        "range": {"start":{"line":1,"character":27},"end":{"line":1,"character":27}},
+        "severity": 2,
+        "code": "parse-error",
+        "source": "nlint",
+        "message": "syntax error: expected expression (2 more in this file)"
+      }
+    ]
+  }
+}
+>>> open generated/g.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/generated/g.rs",
+    "version": 1,
+    "diagnostics": []
+  }
+}
+>>> close src/a.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/a.rs",
+    "diagnostics": []
+  }
+}
+server still running at the end of the session

@@ -1,0 +1,16 @@
+initialize utf-8
+open src/a.rs
+# The host crashes: one message, built-in rules still report, the directive for the plugin
+# rule is not reported as unused.
+change src/a.rs a.rs.crash
+# The host restarts at the next lint and runs.
+change src/a.rs src/a.rs
+# It crashes again, restarts, and crashes a second time in a row: plugin rules stay off ...
+change src/a.rs a.rs.crash
+change src/a.rs a.rs.crash
+change src/a.rs src/a.rs
+# ... until a plugin file changes.
+copy crash.ts.2 crash.ts
+save src/a.rs
+shutdown
+exit

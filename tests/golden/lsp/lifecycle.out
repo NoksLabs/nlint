@@ -1,0 +1,62 @@
+# Before `initialize`: a request gets -32002, a notification is dropped.
+>>> send {"jsonrpc":"2.0","id":"early","method":"textDocument/codeAction","params":{}}
+<<< {
+  "jsonrpc": "2.0",
+  "id": "early",
+  "error": {"code":-32002,"message":"`textDocument/codeAction` before `initialize`"}
+}
+>>> send {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"${ROOT}/src/a.rs","languageId":"rust","version":1,"text":"fn main() { dbg!(1); }"}}}
+>>> initialize utf-16
+<<< {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "capabilities": {
+      "positionEncoding": "utf-16",
+      "textDocumentSync": {"openClose":true,"change":1,"save":{"includeText":false}},
+      "codeActionProvider": {"codeActionKinds":["quickfix"]}
+    },
+    "serverInfo": {"name":"nlint","version":"<version>"}
+  }
+}
+>>> send {"jsonrpc":"2.0","id":"again","method":"initialize","params":{"capabilities":{}}}
+<<< {"jsonrpc":"2.0","id":"again","error":{"code":-32600,"message":"`initialize` was already received"}}
+>>> send {"jsonrpc":"2.0","id":7,"method":"textDocument/hover","params":{}}
+<<< {
+  "jsonrpc": "2.0",
+  "id": 7,
+  "error": {"code":-32601,"message":"method `textDocument/hover` is not supported"}
+}
+>>> send {"jsonrpc":"2.0","id":8,"method":"$/custom","params":{}}
+<<< {"jsonrpc":"2.0","id":8,"error":{"code":-32601,"message":"method `$/custom` is not supported"}}
+>>> send {"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":7}}
+>>> open src/a.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/a.rs",
+    "version": 1,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":1,"character":4},"end":{"line":1,"character":11}},
+        "severity": 2,
+        "code": "nlint/dbg-macro",
+        "source": "nlint",
+        "message": "`dbg!` left in the code"
+      }
+    ]
+  }
+}
+>>> shutdown
+<<< {"jsonrpc":"2.0","id":2,"result":null}
+# After `shutdown`: requests get InvalidRequest, notifications are ignored.
+>>> send {"jsonrpc":"2.0","id":9,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"${ROOT}/src/a.rs"}}}
+<<< {
+  "jsonrpc": "2.0",
+  "id": 9,
+  "error": {"code":-32600,"message":"`textDocument/codeAction` after `shutdown`"}
+}
+>>> change src/a.rs src/a.rs
+>>> exit
+exit code: 0

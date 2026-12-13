@@ -1,0 +1,194 @@
+>>> initialize utf-8
+<<< {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "capabilities": {
+      "positionEncoding": "utf-8",
+      "textDocumentSync": {"openClose":true,"change":1,"save":{"includeText":false}},
+      "codeActionProvider": {"codeActionKinds":["quickfix"]}
+    },
+    "serverInfo": {"name":"nlint","version":"<version>"}
+  }
+}
+>>> open src/a.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/a.rs",
+    "version": 1,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":0,"character":0},"end":{"line":0,"character":2}},
+        "severity": 2,
+        "code": "crash/exit",
+        "source": "nlint",
+        "message": "plugin ran"
+      },
+      {
+        "range": {"start":{"line":1,"character":4},"end":{"line":1,"character":11}},
+        "severity": 2,
+        "code": "nlint/dbg-macro",
+        "source": "nlint",
+        "message": "`dbg!` left in the code"
+      }
+    ]
+  }
+}
+# The host crashes: one message, built-in rules still report, the directive for the plugin
+# rule is not reported as unused.
+>>> change src/a.rs a.rs.crash
+<<< {
+  "jsonrpc": "2.0",
+  "method": "window/showMessage",
+  "params": {
+    "type": 2,
+    "message": "nlint: the plugin host stopped while linting src/a.rs: the plugin host exited (exit code 70): nlint plugin host: plugin worker exited with code 3; plugin rules were skipped and the host restarts at the next lint"
+  }
+}
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/a.rs",
+    "version": 2,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":3,"character":4},"end":{"line":3,"character":11}},
+        "severity": 2,
+        "code": "nlint/dbg-macro",
+        "source": "nlint",
+        "message": "`dbg!` left in the code"
+      }
+    ]
+  }
+}
+# The host restarts at the next lint and runs.
+>>> change src/a.rs src/a.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/a.rs",
+    "version": 3,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":0,"character":0},"end":{"line":0,"character":2}},
+        "severity": 2,
+        "code": "crash/exit",
+        "source": "nlint",
+        "message": "plugin ran"
+      },
+      {
+        "range": {"start":{"line":1,"character":4},"end":{"line":1,"character":11}},
+        "severity": 2,
+        "code": "nlint/dbg-macro",
+        "source": "nlint",
+        "message": "`dbg!` left in the code"
+      }
+    ]
+  }
+}
+# It crashes again, restarts, and crashes a second time in a row: plugin rules stay off ...
+>>> change src/a.rs a.rs.crash
+<<< {
+  "jsonrpc": "2.0",
+  "method": "window/showMessage",
+  "params": {
+    "type": 2,
+    "message": "nlint: the plugin host stopped while linting src/a.rs: the plugin host exited (exit code 70): nlint plugin host: plugin worker exited with code 3; plugin rules were skipped and the host restarts at the next lint"
+  }
+}
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/a.rs",
+    "version": 4,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":3,"character":4},"end":{"line":3,"character":11}},
+        "severity": 2,
+        "code": "nlint/dbg-macro",
+        "source": "nlint",
+        "message": "`dbg!` left in the code"
+      }
+    ]
+  }
+}
+>>> change src/a.rs a.rs.crash
+<<< {
+  "jsonrpc": "2.0",
+  "method": "window/showMessage",
+  "params": {
+    "type": 2,
+    "message": "nlint: the plugin host stopped while linting src/a.rs: the plugin host exited (exit code 70): nlint plugin host: plugin worker exited with code 3; plugin rules are off until nlint.json or a plugin file changes"
+  }
+}
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/a.rs",
+    "version": 5,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":3,"character":4},"end":{"line":3,"character":11}},
+        "severity": 2,
+        "code": "nlint/dbg-macro",
+        "source": "nlint",
+        "message": "`dbg!` left in the code"
+      }
+    ]
+  }
+}
+>>> change src/a.rs src/a.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/a.rs",
+    "version": 6,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":1,"character":4},"end":{"line":1,"character":11}},
+        "severity": 2,
+        "code": "nlint/dbg-macro",
+        "source": "nlint",
+        "message": "`dbg!` left in the code"
+      }
+    ]
+  }
+}
+# ... until a plugin file changes.
+>>> copy crash.ts.2 crash.ts
+>>> save src/a.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/a.rs",
+    "version": 6,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":0,"character":0},"end":{"line":0,"character":2}},
+        "severity": 2,
+        "code": "crash/exit",
+        "source": "nlint",
+        "message": "plugin ran (edited)"
+      },
+      {
+        "range": {"start":{"line":1,"character":4},"end":{"line":1,"character":11}},
+        "severity": 2,
+        "code": "nlint/dbg-macro",
+        "source": "nlint",
+        "message": "`dbg!` left in the code"
+      }
+    ]
+  }
+}
+>>> shutdown
+<<< {"jsonrpc":"2.0","id":2,"result":null}
+>>> exit
+exit code: 0

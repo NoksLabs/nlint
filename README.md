@@ -58,6 +58,9 @@ src/main.rs:2:5: warning[local/no-unwrap]: handle `s.parse()` instead of unwrapp
 
 When a pattern is not enough, write the rule in TypeScript: [docs/plugins.md](docs/plugins.md).
 
+In your editor, `nlint lsp` gives live diagnostics and quick fixes next to rust-analyzer (Neovim, Helix):
+[docs/editors.md](docs/editors.md).
+
 ## Set it up with your agent
 
 nlint is built to be set up and extended by coding agents. Give your agent this prompt:

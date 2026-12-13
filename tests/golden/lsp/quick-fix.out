@@ -1,0 +1,139 @@
+# The unused directive has a fix (preferred), dbg! a suggestion. Apply both, one at a time.
+>>> initialize utf-16
+<<< {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "capabilities": {
+      "positionEncoding": "utf-16",
+      "textDocumentSync": {"openClose":true,"change":1,"save":{"includeText":false}},
+      "codeActionProvider": {"codeActionKinds":["quickfix"]}
+    },
+    "serverInfo": {"name":"nlint","version":"<version>"}
+  }
+}
+>>> open src/lib.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 1,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":0,"character":0},"end":{"line":0,"character":43}},
+        "severity": 2,
+        "code": "unused-directive",
+        "source": "nlint",
+        "message": "unused `nlint-disable-next-line` comment: it suppressed nothing"
+      },
+      {
+        "range": {"start":{"line":2,"character":4},"end":{"line":2,"character":15}},
+        "severity": 2,
+        "code": "nlint/dbg-macro",
+        "source": "nlint",
+        "message": "`dbg!` left in the code"
+      }
+    ]
+  }
+}
+# Only the first line: the dbg! suggestion is not in range.
+>>> actions src/lib.rs 0:0 0:5
+<<< {
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": [
+    {
+      "title": "remove the comment",
+      "kind": "quickfix",
+      "diagnostics": [
+        {
+          "range": {"start":{"line":0,"character":0},"end":{"line":0,"character":43}},
+          "severity": 2,
+          "code": "unused-directive",
+          "source": "nlint",
+          "message": "unused `nlint-disable-next-line` comment: it suppressed nothing"
+        }
+      ],
+      "isPreferred": true,
+      "edit": {
+        "changes": {
+          "${ROOT}/src/lib.rs": [{"range":{"start":{"line":0,"character":0},"end":{"line":1,"character":0}},"newText":""}]
+        }
+      }
+    }
+  ]
+}
+>>> apply 0
+--- src/lib.rs after the edit
+fn f() -> i32 {
+    dbg!(1 + 2)
+}
+---
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 2,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":1,"character":4},"end":{"line":1,"character":15}},
+        "severity": 2,
+        "code": "nlint/dbg-macro",
+        "source": "nlint",
+        "message": "`dbg!` left in the code"
+      }
+    ]
+  }
+}
+>>> actions src/lib.rs
+<<< {
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": [
+    {
+      "title": "replace with `1 + 2`",
+      "kind": "quickfix",
+      "diagnostics": [
+        {
+          "range": {"start":{"line":1,"character":4},"end":{"line":1,"character":15}},
+          "severity": 2,
+          "code": "nlint/dbg-macro",
+          "source": "nlint",
+          "message": "`dbg!` left in the code"
+        }
+      ],
+      "isPreferred": false,
+      "edit": {
+        "changes": {
+          "${ROOT}/src/lib.rs": [
+            {
+              "range": {"start":{"line":1,"character":4},"end":{"line":1,"character":15}},
+              "newText": "1 + 2"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
+>>> apply 0
+--- src/lib.rs after the edit
+fn f() -> i32 {
+    1 + 2
+}
+---
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/lib.rs",
+    "version": 3,
+    "diagnostics": []
+  }
+}
+# A request for other kinds gets no quick fixes.
+>>> send {"jsonrpc":"2.0","id":"src","method":"textDocument/codeAction","params":{"textDocument":{"uri":"${ROOT}/src/lib.rs"},"range":{"start":{"line":0,"character":0},"end":{"line":9,"character":0}},"context":{"diagnostics":[],"only":["source.organizeImports"]}}}
+<<< {"jsonrpc":"2.0","id":"src","result":[]}
+server still running at the end of the session

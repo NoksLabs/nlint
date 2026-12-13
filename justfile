@@ -28,6 +28,7 @@ t:
     ./target/debug/nlint dev parse --golden tests/golden/syntax
     ./target/debug/nlint dev upgrade --golden tests/golden/install/upgrade
     ./target/debug/nlint dev plugins --golden tests/golden/plugins
+    ./target/debug/nlint dev lsp --golden tests/golden/lsp
     NLINT_RUST_ANALYZER=/nonexistent ./target/debug/nlint dev types tests/golden/types/unavailable.rs 37 38 --implements ::core::clone::Clone --locations | diff -u tests/golden/types/unavailable.out -
     sh tests/golden/install/install-sh.sh target/debug/nlint
 

@@ -1,0 +1,114 @@
+# Plugin, pattern and built-in diagnostics in one lint; the plugin's fix as a preferred quick fix.
+>>> initialize utf-16
+<<< {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "capabilities": {
+      "positionEncoding": "utf-16",
+      "textDocumentSync": {"openClose":true,"change":1,"save":{"includeText":false}},
+      "codeActionProvider": {"codeActionKinds":["quickfix"]}
+    },
+    "serverInfo": {"name":"nlint","version":"<version>"}
+  }
+}
+>>> open src/main.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/main.rs",
+    "version": 1,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":2,"character":20},"end":{"line":2,"character":26}},
+        "severity": 1,
+        "code": "text/expect",
+        "source": "nlint",
+        "message": "`.expect(` call"
+      },
+      {
+        "range": {"start":{"line":3,"character":12},"end":{"line":3,"character":28}},
+        "severity": 2,
+        "code": "local/unwrap",
+        "source": "nlint",
+        "message": "pattern: unwrap on `Some(2)`"
+      },
+      {
+        "range": {"start":{"line":4,"character":4},"end":{"line":4,"character":15}},
+        "severity": 2,
+        "code": "nlint/dbg-macro",
+        "source": "nlint",
+        "message": "`dbg!` left in the code"
+      }
+    ]
+  }
+}
+>>> actions src/main.rs 2:0 2:40
+<<< {
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": [
+    {
+      "title": "use `unwrap_or`",
+      "kind": "quickfix",
+      "diagnostics": [
+        {
+          "range": {"start":{"line":2,"character":20},"end":{"line":2,"character":26}},
+          "severity": 1,
+          "code": "text/expect",
+          "source": "nlint",
+          "message": "`.expect(` call"
+        }
+      ],
+      "isPreferred": true,
+      "edit": {
+        "changes": {
+          "${ROOT}/src/main.rs": [
+            {
+              "range": {"start":{"line":2,"character":20},"end":{"line":2,"character":26}},
+              "newText": "unwrap_or"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
+>>> apply 0
+--- src/main.rs after the edit
+fn main() {
+    // nlint-disable-next-line text/typed
+    let a = Some(1).unwrap_or("é");
+    let b = Some(2).unwrap();
+    dbg!(a + b);
+}
+---
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/main.rs",
+    "version": 2,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":3,"character":12},"end":{"line":3,"character":28}},
+        "severity": 2,
+        "code": "local/unwrap",
+        "source": "nlint",
+        "message": "pattern: unwrap on `Some(2)`"
+      },
+      {
+        "range": {"start":{"line":4,"character":4},"end":{"line":4,"character":15}},
+        "severity": 2,
+        "code": "nlint/dbg-macro",
+        "source": "nlint",
+        "message": "`dbg!` left in the code"
+      }
+    ]
+  }
+}
+>>> shutdown
+<<< {"jsonrpc":"2.0","id":3,"result":null}
+>>> exit
+exit code: 0

@@ -1,0 +1,5 @@
+// CRASH
+// nlint-disable-next-line crash/exit
+fn a() {
+    dbg!(1);
+}

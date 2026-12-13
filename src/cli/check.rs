@@ -597,7 +597,7 @@ fn find_config(opts: &Options, cwd: &Path) -> Result<(Config, PathBuf), String> 
 
 /// The nearest `nlint.json` at or above `cwd`. A directory with `.git` is the last one
 /// searched, so a config outside the repository is never picked up.
-fn discover_config(cwd: &Path) -> Option<PathBuf> {
+pub(crate) fn discover_config(cwd: &Path) -> Option<PathBuf> {
     for dir in cwd.ancestors() {
         let p = dir.join(config::FILE_NAME);
         if p.is_file() {
@@ -649,7 +649,7 @@ fn walk(
 
 /// `path` relative to `base` with `/` separators, or the whole path when it is not below
 /// `base`. Lexical only: `.` components are dropped and `..` is kept.
-fn relative(path: &Path, base: &Path) -> String {
+pub(crate) fn relative(path: &Path, base: &Path) -> String {
     let norm = |p: &Path| -> Vec<String> {
         p.components()
             .filter(|c| *c != Component::CurDir)

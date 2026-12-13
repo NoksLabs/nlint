@@ -1,0 +1,5 @@
+{
+  "plugins": ["./plugins/text.ts"],
+  "rules": { "text/expect": "error", "text/typed": "warn" },
+  "patterns": [{ "id": "local/unwrap", "pattern": "$X.unwrap()", "message": "pattern: unwrap on `$X`" }]
+}

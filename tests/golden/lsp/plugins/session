@@ -1,0 +1,7 @@
+# Plugin, pattern and built-in diagnostics in one lint; the plugin's fix as a preferred quick fix.
+initialize utf-16
+open src/main.rs
+actions src/main.rs 2:0 2:40
+apply 0
+shutdown
+exit

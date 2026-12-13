@@ -1,0 +1,1 @@
+{ "plugins": ["./crash.ts"], "rules": { "crash/exit": "warn" } }

@@ -1,0 +1,79 @@
+# The diagnostic and the fix start after "é😀": 3 + 4 bytes, 1 + 2 UTF-16 units.
+>>> initialize utf-8
+<<< {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "capabilities": {
+      "positionEncoding": "utf-8",
+      "textDocumentSync": {"openClose":true,"change":1,"save":{"includeText":false}},
+      "codeActionProvider": {"codeActionKinds":["quickfix"]}
+    },
+    "serverInfo": {"name":"nlint","version":"<version>"}
+  }
+}
+>>> open src/a.rs
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/a.rs",
+    "version": 1,
+    "diagnostics": [
+      {
+        "range": {"start":{"line":1,"character":22},"end":{"line":1,"character":29}},
+        "severity": 2,
+        "code": "nlint/dbg-macro",
+        "source": "nlint",
+        "message": "`dbg!` left in the code"
+      }
+    ]
+  }
+}
+>>> actions src/a.rs
+<<< {
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": [
+    {
+      "title": "replace with `s`",
+      "kind": "quickfix",
+      "diagnostics": [
+        {
+          "range": {"start":{"line":1,"character":22},"end":{"line":1,"character":29}},
+          "severity": 2,
+          "code": "nlint/dbg-macro",
+          "source": "nlint",
+          "message": "`dbg!` left in the code"
+        }
+      ],
+      "isPreferred": false,
+      "edit": {
+        "changes": {
+          "${ROOT}/src/a.rs": [
+            {
+              "range": {"start":{"line":1,"character":22},"end":{"line":1,"character":29}},
+              "newText": "s"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
+>>> apply 0
+--- src/a.rs after the edit
+fn main() {
+    let s = "é😀"; s;
+}
+---
+<<< {
+  "jsonrpc": "2.0",
+  "method": "textDocument/publishDiagnostics",
+  "params": {
+    "uri": "${ROOT}/src/a.rs",
+    "version": 2,
+    "diagnostics": []
+  }
+}
+server still running at the end of the session
