@@ -117,6 +117,7 @@ pub fn run(args: &[String]) -> u8 {
         queries.push(Query::Implementations(span));
     }
     let t1 = Instant::now();
+    backend.open(&file, &text);
     backend.prefetch(&file, &queries);
     let prefetch_time = t1.elapsed();
 

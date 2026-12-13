@@ -335,29 +335,17 @@ pub fn lint_tree(
     settings: &Settings,
     types: &mut Types,
 ) -> Vec<Reported> {
-    lint_inner(plugins, file, parse, registry, settings, types, true)
-}
-
-fn lint_inner(
-    plugins: Option<&mut Plugins>,
-    file: FileRef<'_>,
-    parse: &syntax_api::Parse,
-    registry: &Registry,
-    settings: &Settings,
-    types: &mut Types,
-    with_types: bool,
-) -> Vec<Reported> {
     super::lint_tree(parse, registry, settings, |tree, _| match plugins {
-        Some(p) => run_plugins(p, file, tree, registry, settings, types, with_types),
+        Some(p) => run_plugins(p, file, tree, registry, settings, types),
         None => super::Extra::default(),
     })
 }
 
 /// [`lint`] with fixes applied, as [`super::lint_and_fix`].
 ///
-/// The type backend reads files from disk, so type-aware rules run only on the first pass
-/// (the text on disk). When fixes change the text, the caller writes it and lints the new
-/// text again with [`lint`] to get the type-aware diagnostics of the result.
+/// Type-aware rules run in every pass: the type backend is given the text of each pass
+/// ([`TypeBackend::open`]), so their answers and fixes are about the text being fixed. The
+/// caller writes the result and then calls [`Types::done`].
 pub fn lint_and_fix(
     mut plugins: Option<&mut Plugins>,
     file: FileRef<'_>,
@@ -368,9 +356,8 @@ pub fn lint_and_fix(
 ) -> Fixed {
     super::fix_loop(source, |text| {
         let parse = syntax_api::parse_with(text, file.edition, &settings.macros);
-        let on_disk = text == source;
         let p = plugins.as_deref_mut();
-        let diags = lint_inner(p, file, &parse, registry, settings, types, on_disk);
+        let diags = lint_tree(p, file, &parse, registry, settings, types);
         (diags, parse.errors.len())
     })
 }
@@ -378,7 +365,7 @@ pub fn lint_and_fix(
 /// Type information for one run.
 ///
 /// The backend is started on first use (only when some enabled rule needs types) and its
-/// readiness is checked then, and again after each file. When it is not usable, or stops
+/// readiness is checked then, and again after each lint pass over a file. When it is not usable, or stops
 /// during the run, type-aware rules are skipped from then on and [`Types::note`] says so once
 /// for the whole run, with the number of queries that timed out.
 ///
@@ -422,13 +409,7 @@ impl Types {
         }
     }
 
-    /// Whether a backend was started (so that diagnostics may depend on types).
-    pub fn started(&self) -> bool {
-        self.backend.is_some()
-    }
-
-    /// After a file: tells the backend the file is done, and checks that the backend is still
-    /// usable. If it is not, the type-aware `rules` count as skipped and types stay off.
+    /// After a lint pass over a file: checks that the backend is still usable. If it is not, the type-aware `rules` count as skipped and types stay off.
     ///
     /// Returns whether the type answers for this file can be trusted: false when the backend
     /// stopped or when queries timed out during the file (`timed_out_before` is the count
@@ -441,7 +422,6 @@ impl Types {
         let Some(backend) = self.backend.as_deref_mut() else {
             return false;
         };
-        backend.done(file.file);
         let complete = backend.timed_out() == timed_out_before;
         let mut readiness = backend.readiness();
         if readiness == Readiness::Loading {
@@ -460,6 +440,15 @@ impl Types {
         ));
         self.skipped.extend(rules.iter().map(|n| n.to_string()));
         false
+    }
+
+    /// No more lint passes over `file` for now: call it once the file is linted and, with
+    /// fixes, written, so that the backend drops its copy of the text and reads the disk again
+    /// if the file comes up later (as the definition of a type, for example).
+    pub fn done(&mut self, file: &Path) {
+        if let Some(backend) = self.backend.as_deref_mut() {
+            backend.done(file);
+        }
     }
 
     /// Type queries that the backend did not answer in time (answered as unknown).
@@ -535,7 +524,6 @@ fn run_plugins(
     registry: &Registry,
     settings: &Settings,
     types: &mut Types,
-    with_types: bool,
 ) -> super::Extra {
     let rules: Vec<&Rule> = registry
         .rules
@@ -559,8 +547,14 @@ fn run_plugins(
         .filter(|r| r.meta.needs.types)
         .map(|r| r.meta.name.as_str())
         .collect();
-    let types_ok = !type_aware.is_empty() && with_types && types.usable().is_some();
-    if !type_aware.is_empty() && with_types && !types_ok {
+    // The backend starts only when an enabled rule needs it. Its answers are about the text
+    // of this pass, which during a fix differs from the disk.
+    let backend = (!type_aware.is_empty()).then(|| types.usable()).flatten();
+    let types_ok = backend.is_some();
+    if let Some(backend) = backend {
+        backend.open(target.file, &tree.source);
+    }
+    if !type_aware.is_empty() && !types_ok {
         types
             .skipped
             .extend(type_aware.iter().map(|n| n.to_string()));
@@ -660,6 +654,7 @@ fn run_plugins(
                 Ok(Value::from(match types.query(target.file, &q) {
                     Answer::Holds => "holds",
                     Answer::NotProven => "notProven",
+                    Answer::Invalid => "invalid",
                     _ => "unknown",
                 }))
             }

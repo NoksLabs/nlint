@@ -1,7 +1,8 @@
 import { definePlugin, defineRule } from "nlint";
 
-// `nlint fix` runs type-aware rules only on its first pass. The directive for this rule must
-// survive the later passes, where the rule does not run.
+// `nlint fix` runs type-aware rules in every pass, on the text of that pass. The directive for
+// this rule must survive the pass that removes the unused one, and still suppress the report in
+// the pass after it.
 export default definePlugin({
   name: "local",
   rules: {

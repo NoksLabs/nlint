@@ -1,0 +1,5 @@
+{
+  "plugins": ["./plugins/typed.ts"],
+  "types": "rust-analyzer",
+  "rules": { "typed/expect": "error" }
+}

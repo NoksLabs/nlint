@@ -1,0 +1,16 @@
+$ nlint check
+src/lib.rs:15:11: warning[traits/clone]: &str: holds
+src/lib.rs:16:11: warning[traits/clone]: &[u8]: holds
+src/lib.rs:17:11: warning[traits/clone]: &Vec<u8, Global>: holds
+src/lib.rs:18:11: warning[traits/clone]: &mut Vec<u8, Global>: notProven
+src/lib.rs:19:11: warning[traits/clone]: &Plain: holds
+src/lib.rs:20:11: warning[traits/clone]: Plain: notProven
+src/lib.rs:21:11: warning[traits/clone]: Cloned: holds
+src/lib.rs:22:11: warning[traits/clone]: Iter<'_, u8>: holds
+src/lib.rs:23:11: warning[traits/clone]: HashMap<String, u8, RandomState, Global>: holds
+src/lib.rs:24:11: warning[traits/clone]: Option<&str>: holds
+src/lib.rs:25:11: warning[traits/clone]: Duration: invalid
+src/lib.rs:26:11: warning[traits/clone]: impl Fn(u8) -> u8: invalid
+src/lib.rs:30:11: warning[traits/clone]: &str: holds
+13 problems (0 errors, 13 warnings)
+exit: 0

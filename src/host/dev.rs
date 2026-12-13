@@ -10,9 +10,13 @@
 //!     (sorted) and prints the report, host failures, notes, the type queries the host made,
 //!     and whether the host process is gone afterwards. With `--fix`, also prints rewritten
 //!     files. `--max-bytes` changes the plugin file size limit.
-//! check|fix [ARGS...]
+//! check|fix [ARGS...] [--fake-types] [--fake-exit-after N] [--fake-timeouts-after N]
+//!           [--fake-reload-after N]
 //!     Runs `nlint check` / `nlint fix` (the real command, plugin stderr not forwarded unless
 //!     the case sets it) and prints its output, stderr lines, exit code and rewritten files.
+//!     `--fake-types` runs it with the fake type backend of `--types fake` (the other
+//!     `--fake-*` options as for `lint`) and prints its log after the exit code; these options
+//!     are not passed to the command and not shown in the `$ nlint` line.
 //! init
 //!     Runs `nlint init` twice and prints the messages and the files it wrote.
 //! dts
@@ -34,7 +38,8 @@
 //!
 //! Node boundaries must fall on token boundaries of the lexer. Without a `.tree` file the real
 //! parser is used.
-//! `--types fake` answers `typeOf` with ``Fake<`text`>`` (read from the file on disk),
+//! `--types fake` answers `typeOf` with ``Fake<`text`>`` (read from the text the engine opened
+//! for the current lint pass, which during a fix is not the text on disk),
 //! `typeDefinition` with `fake::<name>` at the span itself (`<name>` is the last segment of the
 //! text before its first `(`, as `spawn` in `exec::spawn(1)`) and
 //! `implements` with `holds` for traits ending in `Clone`, `Invalid` for traits ending in
@@ -154,7 +159,23 @@ fn run_case(case: &Path) -> Result<String, String> {
 }
 
 fn check_case(case: &Path, dir: &Path, cmd: &str, rest: &[&str]) -> Result<String, String> {
-    let args: Vec<String> = rest.iter().map(|s| s.to_string()).collect();
+    let mut args: Vec<String> = Vec::new();
+    let mut fake = FakeTypes::default();
+    let mut use_fake = false;
+    let mut it = rest.iter();
+    while let Some(&a) = it.next() {
+        if a == "--fake-types" {
+            use_fake = true;
+        } else if !fake.option(a, &mut it)? {
+            args.push(a.to_string());
+        }
+    }
+    let log: Log = Rc::default();
+    let types = use_fake.then(|| {
+        fake.dir = dir.to_path_buf();
+        fake.log = Rc::clone(&log);
+        plugins::Types::lazy(move || Box::new(fake))
+    });
     let mut result = format!(
         "$ nlint {}\n",
         [cmd.to_string(), args.join(" ")].join(" ").trim_end()
@@ -163,7 +184,7 @@ fn check_case(case: &Path, dir: &Path, cmd: &str, rest: &[&str]) -> Result<Strin
         Err(e) => result.push_str(&format!("usage error: {e}\nexit: 2\n")),
         Ok(opts) => {
             let (mut out, mut err) = (String::new(), String::new());
-            let code = crate::cli::check::run(&opts, dir, &mut out, &mut err);
+            let code = crate::cli::check::run_with(&opts, dir, &mut out, &mut err, types);
             result.push_str(&out);
             for line in err.lines() {
                 result.push_str(&format!("stderr: {}\n", stable(line, dir)));
@@ -171,6 +192,7 @@ fn check_case(case: &Path, dir: &Path, cmd: &str, rest: &[&str]) -> Result<Strin
             result.push_str(&format!("exit: {code}\n"));
         }
     }
+    push_log(&mut result, &log);
     let mut files = Vec::new();
     collect_rs(dir, dir, &mut files).map_err(|e| e.to_string())?;
     files.sort();
@@ -390,12 +412,14 @@ fn show(q: &Query) -> String {
     }
 }
 
-/// Answers from the file's text on disk (as rust-analyzer would read it) and logs every
-/// prefetch and query.
+/// Answers from the text the engine opened (as rust-analyzer does) and logs every prefetch
+/// and query.
 #[derive(Default)]
 struct FakeTypes {
     dir: PathBuf,
     log: Log,
+    /// The text given to `open`, per file, until `done`.
+    texts: std::collections::HashMap<PathBuf, String>,
     exit_after: Option<usize>,
     timeouts_after: Option<usize>,
     reload_after: Option<usize>,
@@ -408,6 +432,37 @@ struct FakeTypes {
 impl FakeTypes {
     fn exited(&self) -> bool {
         self.exit_after.is_some_and(|n| self.answered >= n)
+    }
+
+    /// Takes a `--fake-exit-after N`, `--fake-timeouts-after N` or `--fake-reload-after N`
+    /// option; false when `a` is none of them.
+    fn option<'a>(
+        &mut self,
+        a: &str,
+        it: &mut impl Iterator<Item = &'a &'a str>,
+    ) -> Result<bool, String> {
+        let slot = match a {
+            "--fake-exit-after" => &mut self.exit_after,
+            "--fake-timeouts-after" => &mut self.timeouts_after,
+            "--fake-reload-after" => &mut self.reload_after,
+            _ => return Ok(false),
+        };
+        let n: usize = it
+            .next()
+            .and_then(|v| v.parse().ok())
+            .ok_or(format!("{a} needs a number"))?;
+        *slot = Some(n);
+        Ok(true)
+    }
+}
+
+/// Appends the `types:` log, if anything was logged.
+fn push_log(out: &mut String, log: &Log) {
+    if !log.borrow().is_empty() {
+        out.push_str("types:\n");
+        for l in log.borrow().iter() {
+            out.push_str(&format!("  {l}\n"));
+        }
     }
 }
 
@@ -434,6 +489,14 @@ impl TypeBackend for FakeTypes {
 
     fn timed_out(&self) -> usize {
         self.timed_out
+    }
+
+    fn open(&mut self, file: &Path, text: &str) {
+        self.texts.insert(file.to_path_buf(), text.to_string());
+    }
+
+    fn done(&mut self, file: &Path) {
+        self.texts.remove(file);
     }
 
     fn prefetch(&mut self, file: &Path, queries: &[Query]) {
@@ -463,7 +526,10 @@ impl TypeBackend for FakeTypes {
             ));
             return Answer::Unknown;
         }
-        let source = fs::read_to_string(file).unwrap_or_default();
+        let source = match self.texts.get(file) {
+            Some(t) => t.clone(),
+            None => fs::read_to_string(file).unwrap_or_default(),
+        };
         let text = |s: Span| {
             source
                 .get(s.start as usize..s.end as usize)
@@ -553,21 +619,14 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
                     .ok_or("--timeout-ms needs a number")?;
                 timeout = Some(Duration::from_millis(ms));
             }
-            "--fake-exit-after"
-            | "--fake-timeouts-after"
-            | "--fake-reload-after"
-            | "--max-bytes" => {
+            "--max-bytes" => {
                 let n: usize = it
                     .next()
                     .and_then(|v| v.parse().ok())
                     .ok_or(format!("{a} needs a number"))?;
-                match a {
-                    "--fake-exit-after" => fake.exit_after = Some(n),
-                    "--fake-timeouts-after" => fake.timeouts_after = Some(n),
-                    "--fake-reload-after" => fake.reload_after = Some(n),
-                    _ => max_bytes = Some(n),
-                }
+                max_bytes = Some(n);
             }
+            other if fake.option(other, &mut it)? => {}
             other => return Err(format!("args: unknown option `{other}`")),
         }
     }
@@ -667,6 +726,7 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
             let d = plugins::lint_tree(p, target, &parse, reg, &settings, types);
             (source, d)
         };
+        types.done(&full);
         if !diags.is_empty() {
             results.push((rel.clone(), text, diags));
         }
@@ -692,12 +752,7 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
     if let Some(note) = types.note() {
         out.push_str(&format!("note: {note}\n"));
     }
-    if !log.borrow().is_empty() {
-        out.push_str("types:\n");
-        for l in log.borrow().iter() {
-            out.push_str(&format!("  {l}\n"));
-        }
-    }
+    push_log(&mut out, &log);
     for (rel, text) in changed {
         out.push_str(&format!("=== {rel} after fix\n{text}"));
     }

@@ -85,6 +85,8 @@ Type-aware rules (`meta.needs.types`) need rust-analyzer (`rustup component add 
 ```
 
 Add `--require-types` when the job has rust-analyzer and type-aware rules must not be skipped silently.
+On a large workspace whose first type answer takes longer than 30 seconds, raise the limit with
+`--types-timeout <seconds>`.
 Keep `cargo clippy -- -D warnings` and `cargo fmt --check` next to it.
 
 ## 7. Report back

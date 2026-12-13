@@ -2,7 +2,7 @@ rules:
   branch/types group=plugin fixable=- types=true default=off
   branch/undeclared group=plugin fixable=- types=false default=off
 report:
-src/lib.rs:1:10: warning[branch/types]: type Fake<`a`>, Invalid: unknown, Clone: holds
+src/lib.rs:1:10: warning[branch/types]: type Fake<`a`>, Invalid: invalid, Clone: holds
 src/lib.rs:1:10: error[plugin-error]: rule `branch/undeclared` threw: Error: ctx.types needs `meta.needs.types: true` (branch.ts:21:59)
 src/lib.rs:1:17: warning[branch/types]: type Fake<`b`>, Invalid: -, Clone: holds
 3 problems (1 error, 2 warnings)

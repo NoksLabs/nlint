@@ -136,10 +136,12 @@ declare module "nlint" {
     };
 
   /**
-   * Answer of `ctx.types.implements`. `"unknown"` covers a missing backend and a predicate
-   * that could not be evaluated: never read it as "does not implement".
+   * Answer of `ctx.types.implements`. `"invalid"`: rust-analyzer could not resolve the question
+   * (a type it cannot name at this point, such as a closure or a type the file does not import,
+   * or a wrong trait path). `"unknown"`: no answer (no backend, or a timeout). Neither means
+   * "does not implement".
    */
-  export type Implements = "holds" | "notProven" | "unknown";
+  export type Implements = "holds" | "notProven" | "invalid" | "unknown";
 
   export interface Types {
     /**

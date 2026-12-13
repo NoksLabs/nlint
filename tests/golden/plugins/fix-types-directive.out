@@ -5,6 +5,8 @@ fixed 1 problem
 types:
   src/lib.rs: prefetch [typeOf 73..74]
   src/lib.rs: typeOf 73..74 -> Type("Fake<`a`>")
+  src/lib.rs: prefetch [typeOf 73..74]
+  src/lib.rs: typeOf 73..74 -> Type("Fake<`a`>")
 === src/lib.rs after fix
 fn f() {
     // nlint-disable-next-line local/typed -- checked above

@@ -353,9 +353,9 @@ whole pass is dropped, fixing stops for that file, and nlint says so on stderr:
 nlint: src/lib.rs: 1 fix from `local/rename` was not applied: the result has 3 more syntax errors
 ```
 
-Type-aware rules (below) run only in the first pass, because rust-analyzer reads the file from disk. After
-`nlint fix` writes a file, it lints it once more, so the type-aware diagnostics you see are those of the
-written text, but their fixes are applied only on the next `nlint fix` run.
+Type-aware rules (below) run in every pass, on the text of that pass: nlint gives rust-analyzer the text being
+fixed, not the file on disk. So their fixes land in one `nlint fix` run, even when one fix is only possible
+after another.
 
 ## Type-aware rules
 
@@ -400,21 +400,28 @@ alone.
   `nlint.json` when the type is in your project, and absolute otherwise (for the standard library and
   dependencies). Primitive types have no definition (`null`), and, as for `typeOf`, a node that is not an
   expression has none either.
-- `ctx.types.implements(node, "::core::clone::Clone")` returns `"holds"`, `"notProven"` or `"unknown"`.
-  Never read `"unknown"` as "does not implement". It is `"unknown"` whenever rust-analyzer cannot evaluate the
-  question, for example for a type the file does not import (`Duration` without `use std::time::Duration`),
-  a closure or an `impl Trait` type.
+- `ctx.types.implements(node, "::core::clone::Clone")` returns `"holds"`, `"notProven"`, `"invalid"` or
+  `"unknown"`. It answers for references and lifetimes (`&str`, `&mut Vec<u8>`, `Iter<'_, u8>`) and for
+  `HashMap` and `HashSet`. Lifetimes are not checked: `&'a str` and `&'static str` get the same answer.
+  `"invalid"` means rust-analyzer could not resolve the question at that point: a type the file does not
+  import (`Duration` without `use std::time::Duration`), a closure, an `impl Trait` type, or a trait path
+  that does not exist (then every answer is `"invalid"`). `"unknown"` means no answer: no backend, or a
+  timeout. Never read either as "does not implement". For an `impl Trait` type, match on the text instead:
+  `ctx.types.typeOf(node)?.startsWith("impl Future")`.
 - A rule must set `meta.needs.types: true` to use `ctx.types`; without it, the call throws.
 - rust-analyzer starts only when an enabled rule needs types. If loading the workspace takes more than two
   seconds, nlint prints a line on stderr saying that it is waiting. When rust-analyzer cannot run (not
   installed, or the workspace fails to load) or stops during the run, type-aware rules are skipped from then on
   with one note per run and the exit code does not change. A rust-analyzer that stops answering counts as
   stopped: when a batch of type questions gets no answer for 30 seconds, those questions are answered as
-  `null` / `"unknown"`, counted in the note, and type-aware rules are skipped for the remaining files. In the
+  `null` / `"unknown"`, counted in the note, and type-aware rules are skipped for the remaining files.
+  `--types-timeout <seconds>` changes that limit, and the limit for loading the workspace to four times it
+  (the default is 120 seconds); raise it for a large workspace, where the first answer can take long. In the
   file where rust-analyzer stops, type-aware rules count as not run, so their suppression comments there are
   not reported as unused. When rust-analyzer starts loading the workspace again during the run (a manifest
-  changed), nlint waits for it again, as at startup. Pass `--require-types` to make a skipped rule or a
-  question that timed out an error (exit 2), for CI.
+  changed), nlint waits for it again, as at startup. If that reload fails (a broken `Cargo.toml`),
+  rust-analyzer keeps answering from the workspace it loaded before, and nlint keeps using it. Pass
+  `--require-types` to make a skipped rule or a question that timed out an error (exit 2), for CI.
 - Inside macro arguments (see [Macros](#macros)), rust-analyzer answers only for a variable, parameter,
   `const` or `static` written as a single name or path: in `assert!(x.unwrap() > 0)` and
   `println!("{}", x.unwrap())`, `typeOf(x)` is `Option<u8>`, so `option-unwrap` above reports there, but
