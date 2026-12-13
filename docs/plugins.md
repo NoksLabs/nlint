@@ -131,30 +131,63 @@ use `ctx.comments(node)`.
 
 ### Macros
 
-Macro arguments are token trees for the parser. nlint parses the arguments of these macros a second time, as
-expressions, and hangs the result under the `MacroCall` as its last child:
+A macro's body is a token tree for the parser. nlint parses the bodies of known macros a second time and
+hangs the result under the `MacroCall` as its last child. Known macros are:
 
 - `assert!`, `assert_eq!`, `assert_ne!`, their `debug_` forms, `dbg!`, `print!`, `println!`, `eprint!`,
   `eprintln!`, `format!`, `format_args!`, `write!`, `writeln!`, `panic!`, `todo!`, `unimplemented!`,
-  `unreachable!` (an argument list), `vec!` (an array) and `matches!`, written bare or with a `std::`,
-  `core::` or `alloc::` prefix;
-- the macros listed under `macros.exprArgs` in `nlint.json`, parsed as an argument list:
+  `unreachable!` (an argument list), `vec!` (an array), `matches!` and `thread_local!` (items), written bare
+  or with a `std::`, `core::` or `alloc::` prefix;
+- the macros listed under `macros` in `nlint.json`, by the shape of their body:
 
 ```jsonc
-"macros": { "exprArgs": ["log::info", "log::warn", "tracing::debug"] }
+"macros": {
+  "exprArgs": ["anyhow::anyhow", "anyhow::bail"],
+  "logArgs": ["log::info", "log::warn", "tracing::debug", "tracing::info_span"],
+  "json": ["serde_json::json"],
+  "message": ["objc2::msg_send"],
+  "items": ["my_crate::declare"],
+  "stmts": ["scopeguard::defer"],
+  "holes": ["html"]
+}
 ```
+
+| Key | Body | Example | Nodes |
+| --- | --- | --- | --- |
+| `exprArgs` | A list of expressions | `bail!("no {}", x.name())` | `ArgList`; `name = value` is a `FormatArgsArg` |
+| `logArgs` | Expressions plus `label: expr`, `key = value`, `?x`, `%x`, `;` | `info!(target: "db", id = ?id, "took {}", t.elapsed())` | `ArgList`; `label: expr` is a `RecordExprField` (`NameRef`, value), `key = value`, `key:? = value` and `key:%` are a `FormatArgsArg` (key: a `Name`, `a.b.c` included, or a `Literal`); a `?` or `%` sigil is a token before its expression |
+| `json` | One JSON-like value | `json!({ "id": id.unwrap(), "tags": [a, null] })` | `ArgList` holding the value; `{..}` is a `RecordExprFieldList` of `RecordExprField`s (key expression, value), `[..]` an `ArrayExpr`, `null` a `Literal` |
+| `message` | A receiver, then selector parts | `msg_send![view, setFrame: rect, display: true]` | `ArgList`; `part: arg` is a `RecordExprField`, a selector without arguments a `NameRef`; commas between parts are optional |
+| `items` | Items | `declare! { struct S; fn f() {} }` | `MacroItems` holding the items |
+| `stmts` | The statements of a block | `defer! { let g = lock.lock(); drop(g) }` | `MacroStmts` holding the statements |
+| `holes` | Any tokens with `{ expr }` groups | `html! { <p class={cls()}>{ name.to_string() }</p> }` | `TokenTree` holding the body's tokens, and a `BlockExpr` for each outermost `{ .. }` group that parses as a block |
 
 A configured path matches the call written with any ending of it: `log::info` matches `info!(...)`,
 `log::info!(...)` and `::log::info!(...)`, but not `other::info!(...)`. Paths are not resolved, so `info!`
-matches whichever `info` macro is in scope.
+matches whichever `info` macro is in scope, and one call can match paths under several keys (or the same path
+can be listed under several keys). Then the shapes are tried in the order of the table above and the first
+one that parses the whole body wins. The std list comes first and cannot be overridden.
 
 Visitors, `ctx.ofKind`, flows, built-in rules and pattern rules all see those nodes. Their spans are real
-source spans, so reports inside `assert!(x.unwrap() > 0)` land on `x.unwrap()`. The limits:
+source spans, so reports inside `assert!(x.unwrap() > 0)` land on `x.unwrap()`. Pattern rules are parsed with
+the same shapes, so `json!({ $$$A, "id": $V, $$$B })` and `log::info!(target: $T, $$$A)` match. The limits:
 
-- Any other macro's arguments stay a `TokenTree`: there is no expansion, and `macro_rules!` bodies are
-  never parsed as code.
-- Arguments that do not parse as an argument list get no second parse: `log::info!(target: "db", "...")`,
-  or tracing's `?x` and `%x` field sigils.
+- Any other macro's body stays a `TokenTree`: there is no expansion, and `macro_rules!` bodies are never
+  parsed as code. A body that no tried shape parses gets no second parse, silently.
+- A body that parses under a listed shape is trusted: nlint does not check that the macro reads it that way.
+- `logArgs`: tracing's braced field groups (`info!({ a = 1 }, "msg")`) are not parsed, and log's `key:err`
+  without `= value` reads as `label: expr` (it cannot be told from `target: SOME_CONST` without resolving
+  names).
+- `items` and `stmts` follow the Rust grammar: `thread_local!(static X: u8 = 1)` without the final `;` gets no
+  second parse. With `(` or `[` delimiters, a final expression without `;` in `stmts` is an `ExprStmt`; with
+  `{` it is a direct child, as in a block.
+- `holes`: only `{ .. }` groups that parse as a block are seen; any other group is skipped silently, and the
+  groups nested in it are tried. Other splices (such as parenthesised ones) are not seen.
+- Not supported: `select!` arms as such, `sql!`, `bitflags!`, `cfg_if!` conditions, selector lists such as
+  `sel!(a:b:)`, wildcard macro paths.
+- In a `holes` macro call the second parse is itself a `TokenTree` covering the same tokens as the call's own,
+  so the call has two `TokenTree` children.
+- `null` in a `json` body is a `Literal` whose only token is an identifier.
 - Inside a second parse, a nested macro call has its own `TokenTree` node as well as the main tree's, so a
   `TokenTree` visitor can see the same brackets twice, and `ctx.ofKind("TokenTree")` lists the second copy
   after the main tree's token trees that follow it in the source. Every other kind is in source order.
@@ -588,5 +621,40 @@ needs no Node:
   "message": "`$X.unwrap()` outside main"
 }]
 ```
+
+The keys of a pattern rule:
+
+| Key | Meaning |
+| --- | --- |
+| `id` | Required. The name used in `rules`, overrides and suppression comments. Not `nlint/...`. |
+| `pattern` | Rust code with metavariables: `$X` matches one node and captures it, `$$$X` zero or more siblings, `$_` and `$$$` the same without capturing. Names are uppercase. Whitespace, comments and commas outside macro token trees are ignored. |
+| `kind` | A node kind in rust-analyzer's upper-case form (`METHOD_CALL_EXPR`, `FN`, `MACRO_CALL`). A rule needs `pattern`, `kind` or both. |
+| `inside` | A rule that an ancestor must match. |
+| `has` | A rule that a descendant must match. |
+| `not` | A rule the node must not match. |
+| `stopBy` | In `inside` and `has`: how far to search. `"neighbor"` (the default) checks only the parent or the children, `"end"` goes all the way, and a rule object stops at the first node that matches it, after checking that node. |
+| `files` | Globs relative to the config directory. By default, all files. |
+| `severity` | `"off"`, `"warn"` (the default) or `"error"`. |
+| `message` | The finding's text. `$NAME` is replaced by the captured code. By default, `` matches `<pattern>` ``, or the `id` for a rule without a pattern. |
+
+`inside`, `has` and `not` take `pattern`, `kind`, `inside`, `has` and `not`, so rules nest.
+
+ast-grep's `field` key is not supported, and is not planned: nlint's tree has no field names. Narrow the relation
+with `kind` and a `stopBy` rule instead. This rule finds `unwrap()` in the condition of an `if` or `else if`, and
+not in its branches: the search upwards stops at a block whose parent is an `IF_EXPR`, which is a branch.
+
+```jsonc
+{
+  "id": "local/no-unwrap-in-condition",
+  "pattern": "$X.unwrap()",
+  "inside": {
+    "kind": "IF_EXPR",
+    "stopBy": { "kind": "BLOCK_EXPR", "inside": { "kind": "IF_EXPR" } }
+  }
+}
+```
+
+A case this cannot express, such as "in the left operand of a `BIN_EXPR`" when both sides have the same kind, needs
+a TypeScript rule with `ctx.children`.
 
 Use a TypeScript rule when you need logic: options, counting, comparing nodes, types or fixes.

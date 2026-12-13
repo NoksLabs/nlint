@@ -1,0 +1,761 @@
+SOURCE_FILE
+  FN
+    COMMENT "//@ macros: logArgs=log::info,tracing::debug,warn"
+    WHITESPACE "\n"
+    FN_KW "fn"
+    WHITESPACE " "
+    NAME
+      IDENT "f"
+    PARAM_LIST
+      L_PAREN "("
+      R_PAREN ")"
+    WHITESPACE " "
+    BLOCK_EXPR
+      STMT_LIST
+        L_CURLY "{"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH
+                  PATH_SEGMENT
+                    NAME_REF
+                      IDENT "log"
+                COLON2 "::"
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "info"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                IDENT "target"
+                COLON ":"
+                WHITESPACE " "
+                STRING "\"db\""
+                COMMA ","
+                WHITESPACE " "
+                STRING "\"took {}ms\""
+                COMMA ","
+                WHITESPACE " "
+                IDENT "t"
+                DOT "."
+                IDENT "elapsed"
+                TOKEN_TREE
+                  L_PAREN "("
+                  R_PAREN ")"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH
+                  PATH_SEGMENT
+                    NAME_REF
+                      IDENT "tracing"
+                COLON2 "::"
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "debug"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                QUESTION "?"
+                IDENT "id"
+                COMMA ","
+                WHITESPACE " "
+                PERCENT "%"
+                IDENT "name"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "user"
+                DOT "."
+                IDENT "id"
+                WHITESPACE " "
+                EQ "="
+                WHITESPACE " "
+                IDENT "u"
+                DOT "."
+                IDENT "id"
+                TOKEN_TREE
+                  L_PAREN "("
+                  R_PAREN ")"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "retries"
+                WHITESPACE " "
+                EQ "="
+                WHITESPACE " "
+                PERCENT "%"
+                IDENT "n"
+                COMMA ","
+                WHITESPACE " "
+                STRING "\"sent {}\""
+                COMMA ","
+                WHITESPACE " "
+                IDENT "x"
+                DOT "."
+                IDENT "len"
+                TOKEN_TREE
+                  L_PAREN "("
+                  R_PAREN ")"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH
+                  PATH_SEGMENT
+                    NAME_REF
+                      IDENT "log"
+                COLON2 "::"
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "info"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                IDENT "a"
+                WHITESPACE " "
+                EQ "="
+                WHITESPACE " "
+                INT_NUMBER "1"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "b"
+                COLON ":"
+                QUESTION "?"
+                WHITESPACE " "
+                EQ "="
+                WHITESPACE " "
+                IDENT "v"
+                DOT "."
+                IDENT "first"
+                TOKEN_TREE
+                  L_PAREN "("
+                  R_PAREN ")"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "c"
+                COLON ":"
+                PERCENT "%"
+                SEMICOLON ";"
+                WHITESPACE " "
+                STRING "\"kv {}\""
+                COMMA ","
+                WHITESPACE " "
+                IDENT "w"
+                DOT "."
+                IDENT "unwrap"
+                TOKEN_TREE
+                  L_PAREN "("
+                  R_PAREN ")"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH
+                  PATH_SEGMENT
+                    NAME_REF
+                      IDENT "log"
+                COLON2 "::"
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "info"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                IDENT "b"
+                COLON ":"
+                IDENT "debug"
+                WHITESPACE " "
+                EQ "="
+                WHITESPACE " "
+                IDENT "v"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "k"
+                COLON ":"
+                IDENT "err"
+                SEMICOLON ";"
+                WHITESPACE " "
+                STRING "\"x\""
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "warn"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                STRING "\"literal key\""
+                WHITESPACE " "
+                EQ "="
+                WHITESPACE " "
+                INT_NUMBER "1"
+                COMMA ","
+                WHITESPACE " "
+                INT_NUMBER "7"
+                WHITESPACE " "
+                EQ "="
+                WHITESPACE " "
+                INT_NUMBER "2"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "parent"
+                COLON ":"
+                WHITESPACE " "
+                AMP "&"
+                IDENT "span"
+                COMMA ","
+                WHITESPACE " "
+                STRING "\"msg\""
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH
+                  PATH_SEGMENT
+                    NAME_REF
+                      IDENT "log"
+                COLON2 "::"
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "info"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                IDENT "logger"
+                WHITESPACE " "
+                EQ "="
+                R_ANGLE ">"
+                WHITESPACE " "
+                STRING "\"ignoring {}\""
+                COMMA ","
+                WHITESPACE " "
+                IDENT "e"
+                DOT "."
+                IDENT "path"
+                TOKEN_TREE
+                  L_PAREN "("
+                  R_PAREN ")"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH
+                  PATH_SEGMENT
+                    NAME_REF
+                      IDENT "tracing"
+                COLON2 "::"
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "debug"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                IDENT "error"
+                DOT "."
+                TYPE_KW "type"
+                WHITESPACE " "
+                EQ "="
+                WHITESPACE " "
+                INT_NUMBER "1"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "http"
+                DOT "."
+                IDENT "request"
+                DOT "."
+                IDENT "method"
+                WHITESPACE " "
+                EQ "="
+                WHITESPACE " "
+                PERCENT "%"
+                IDENT "m"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH
+                  PATH_SEGMENT
+                    NAME_REF
+                      IDENT "log"
+                COLON2 "::"
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "info"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                STRING "\"{}\""
+                COMMA ","
+                WHITESPACE " "
+                IDENT "x"
+                WHITESPACE " "
+                EQ "="
+                EQ "="
+                WHITESPACE " "
+                IDENT "y"
+                COMMA ","
+                WHITESPACE " "
+                PIPE "|"
+                PIPE "|"
+                WHITESPACE " "
+                IDENT "a"
+                WHITESPACE " "
+                EQ "="
+                WHITESPACE " "
+                IDENT "b"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "f"
+                TOKEN_TREE
+                  L_PAREN "("
+                  PIPE "|"
+                  PIPE "|"
+                  WHITESPACE " "
+                  IDENT "c"
+                  WHITESPACE " "
+                  EQ "="
+                  WHITESPACE " "
+                  IDENT "d"
+                  R_PAREN ")"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "warn"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                IDENT "a"
+                SEMICOLON ";"
+                WHITESPACE " "
+                IDENT "b"
+                SEMICOLON ";"
+                WHITESPACE " "
+                IDENT "c"
+                COMMA ","
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n"
+        R_CURLY "}"
+  WHITESPACE "\n"
+overlay info! 73..113
+  ARG_LIST
+    L_PAREN "("
+    RECORD_EXPR_FIELD
+      NAME_REF
+        IDENT "target"
+      COLON ":"
+      WHITESPACE " "
+      LITERAL
+        STRING "\"db\""
+    COMMA ","
+    WHITESPACE " "
+    LITERAL
+      STRING "\"took {}ms\""
+    COMMA ","
+    WHITESPACE " "
+    METHOD_CALL_EXPR
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "t"
+      DOT "."
+      NAME_REF
+        IDENT "elapsed"
+      ARG_LIST
+        L_PAREN "("
+        R_PAREN ")"
+    R_PAREN ")"
+overlay debug! 134..198
+  ARG_LIST
+    L_PAREN "("
+    QUESTION "?"
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "id"
+    COMMA ","
+    WHITESPACE " "
+    PERCENT "%"
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "name"
+    COMMA ","
+    WHITESPACE " "
+    FORMAT_ARGS_ARG
+      NAME
+        IDENT "user"
+        DOT "."
+        IDENT "id"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      METHOD_CALL_EXPR
+        PATH_EXPR
+          PATH
+            PATH_SEGMENT
+              NAME_REF
+                IDENT "u"
+        DOT "."
+        NAME_REF
+          IDENT "id"
+        ARG_LIST
+          L_PAREN "("
+          R_PAREN ")"
+    COMMA ","
+    WHITESPACE " "
+    FORMAT_ARGS_ARG
+      NAME
+        IDENT "retries"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      PERCENT "%"
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "n"
+    COMMA ","
+    WHITESPACE " "
+    LITERAL
+      STRING "\"sent {}\""
+    COMMA ","
+    WHITESPACE " "
+    METHOD_CALL_EXPR
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "x"
+      DOT "."
+      NAME_REF
+        IDENT "len"
+      ARG_LIST
+        L_PAREN "("
+        R_PAREN ")"
+    R_PAREN ")"
+overlay info! 214..264
+  ARG_LIST
+    L_PAREN "("
+    FORMAT_ARGS_ARG
+      NAME
+        IDENT "a"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      LITERAL
+        INT_NUMBER "1"
+    COMMA ","
+    WHITESPACE " "
+    FORMAT_ARGS_ARG
+      NAME
+        IDENT "b"
+      COLON ":"
+      QUESTION "?"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      METHOD_CALL_EXPR
+        PATH_EXPR
+          PATH
+            PATH_SEGMENT
+              NAME_REF
+                IDENT "v"
+        DOT "."
+        NAME_REF
+          IDENT "first"
+        ARG_LIST
+          L_PAREN "("
+          R_PAREN ")"
+    COMMA ","
+    WHITESPACE " "
+    FORMAT_ARGS_ARG
+      NAME
+        IDENT "c"
+      COLON ":"
+      PERCENT "%"
+    SEMICOLON ";"
+    WHITESPACE " "
+    LITERAL
+      STRING "\"kv {}\""
+    COMMA ","
+    WHITESPACE " "
+    METHOD_CALL_EXPR
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "w"
+      DOT "."
+      NAME_REF
+        IDENT "unwrap"
+      ARG_LIST
+        L_PAREN "("
+        R_PAREN ")"
+    R_PAREN ")"
+overlay info! 280..305
+  ARG_LIST
+    L_PAREN "("
+    FORMAT_ARGS_ARG
+      NAME
+        IDENT "b"
+      COLON ":"
+      IDENT "debug"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "v"
+    COMMA ","
+    WHITESPACE " "
+    RECORD_EXPR_FIELD
+      NAME_REF
+        IDENT "k"
+      COLON ":"
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "err"
+    SEMICOLON ";"
+    WHITESPACE " "
+    LITERAL
+      STRING "\"x\""
+    R_PAREN ")"
+overlay warn! 316..364
+  ARG_LIST
+    L_PAREN "("
+    FORMAT_ARGS_ARG
+      LITERAL
+        STRING "\"literal key\""
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      LITERAL
+        INT_NUMBER "1"
+    COMMA ","
+    WHITESPACE " "
+    FORMAT_ARGS_ARG
+      LITERAL
+        INT_NUMBER "7"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      LITERAL
+        INT_NUMBER "2"
+    COMMA ","
+    WHITESPACE " "
+    RECORD_EXPR_FIELD
+      NAME_REF
+        IDENT "parent"
+      COLON ":"
+      WHITESPACE " "
+      REF_EXPR
+        AMP "&"
+        PATH_EXPR
+          PATH
+            PATH_SEGMENT
+              NAME_REF
+                IDENT "span"
+    COMMA ","
+    WHITESPACE " "
+    LITERAL
+      STRING "\"msg\""
+    R_PAREN ")"
+overlay info! 380..415
+  ARG_LIST
+    L_PAREN "("
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "logger"
+    WHITESPACE " "
+    EQ "="
+    R_ANGLE ">"
+    WHITESPACE " "
+    LITERAL
+      STRING "\"ignoring {}\""
+    COMMA ","
+    WHITESPACE " "
+    METHOD_CALL_EXPR
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "e"
+      DOT "."
+      NAME_REF
+        IDENT "path"
+      ARG_LIST
+        L_PAREN "("
+        R_PAREN ")"
+    R_PAREN ")"
+overlay debug! 436..478
+  ARG_LIST
+    L_PAREN "("
+    FORMAT_ARGS_ARG
+      NAME
+        IDENT "error"
+        DOT "."
+        TYPE_KW "type"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      LITERAL
+        INT_NUMBER "1"
+    COMMA ","
+    WHITESPACE " "
+    FORMAT_ARGS_ARG
+      NAME
+        IDENT "http"
+        DOT "."
+        IDENT "request"
+        DOT "."
+        IDENT "method"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      PERCENT "%"
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "m"
+    R_PAREN ")"
+overlay info! 494..531
+  ARG_LIST
+    L_PAREN "("
+    LITERAL
+      STRING "\"{}\""
+    COMMA ","
+    WHITESPACE " "
+    BIN_EXPR
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "x"
+      WHITESPACE " "
+      EQ "="
+      EQ "="
+      WHITESPACE " "
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "y"
+    COMMA ","
+    WHITESPACE " "
+    CLOSURE_EXPR
+      PARAM_LIST
+        PIPE "|"
+        PIPE "|"
+      WHITESPACE " "
+      BIN_EXPR
+        PATH_EXPR
+          PATH
+            PATH_SEGMENT
+              NAME_REF
+                IDENT "a"
+        WHITESPACE " "
+        EQ "="
+        WHITESPACE " "
+        PATH_EXPR
+          PATH
+            PATH_SEGMENT
+              NAME_REF
+                IDENT "b"
+    COMMA ","
+    WHITESPACE " "
+    CALL_EXPR
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "f"
+      ARG_LIST
+        L_PAREN "("
+        CLOSURE_EXPR
+          PARAM_LIST
+            PIPE "|"
+            PIPE "|"
+          WHITESPACE " "
+          BIN_EXPR
+            PATH_EXPR
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "c"
+            WHITESPACE " "
+            EQ "="
+            WHITESPACE " "
+            PATH_EXPR
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "d"
+        R_PAREN ")"
+    R_PAREN ")"
+overlay warn! 542..552
+  ARG_LIST
+    L_PAREN "("
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "a"
+    SEMICOLON ";"
+    WHITESPACE " "
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "b"
+    SEMICOLON ";"
+    WHITESPACE " "
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "c"
+    COMMA ","
+    R_PAREN ")"

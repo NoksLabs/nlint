@@ -1,0 +1,5 @@
+$ nlint check
+src/chain.rs:1611:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+1 problem (0 errors, 1 warning)
+exit: 0

@@ -45,7 +45,7 @@ pub fn parse_full(source: &str, edition: Edition) -> Parse {
     crate::syntax::parse(source, edition)
 }
 
-/// [`parse_full`] with the configured `exprArgs` macros overlaid too.
+/// [`parse_full`] with the configured `macros` overlaid too.
 pub fn parse_with(source: &str, edition: Edition, macros: &crate::syntax::MacroPaths) -> Parse {
     crate::syntax::parse_with(source, edition, macros)
 }

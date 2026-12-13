@@ -1,0 +1,455 @@
+SOURCE_FILE
+  FN
+    COMMENT "//@ macros: holes=html"
+    WHITESPACE "\n"
+    FN_KW "fn"
+    WHITESPACE " "
+    NAME
+      IDENT "f"
+    PARAM_LIST
+      L_PAREN "("
+      R_PAREN ")"
+    WHITESPACE " "
+    BLOCK_EXPR
+      STMT_LIST
+        L_CURLY "{"
+        WHITESPACE "\n    "
+        LET_STMT
+          LET_KW "let"
+          WHITESPACE " "
+          IDENT_PAT
+            NAME
+              IDENT "a"
+          WHITESPACE " "
+          EQ "="
+          WHITESPACE " "
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "html"
+              BANG "!"
+              WHITESPACE " "
+              TOKEN_TREE
+                L_CURLY "{"
+                WHITESPACE " "
+                L_ANGLE "<"
+                IDENT "div"
+                WHITESPACE " "
+                IDENT "class"
+                EQ "="
+                TOKEN_TREE
+                  L_CURLY "{"
+                  IDENT "cls"
+                  DOT "."
+                  IDENT "unwrap"
+                  TOKEN_TREE
+                    L_PAREN "("
+                    R_PAREN ")"
+                  R_CURLY "}"
+                R_ANGLE ">"
+                L_ANGLE "<"
+                IDENT "p"
+                R_ANGLE ">"
+                TOKEN_TREE
+                  L_CURLY "{"
+                  WHITESPACE " "
+                  IDENT "name"
+                  DOT "."
+                  IDENT "to_string"
+                  TOKEN_TREE
+                    L_PAREN "("
+                    R_PAREN ")"
+                  WHITESPACE " "
+                  R_CURLY "}"
+                L_ANGLE "<"
+                SLASH "/"
+                IDENT "p"
+                R_ANGLE ">"
+                L_ANGLE "<"
+                SLASH "/"
+                IDENT "div"
+                R_ANGLE ">"
+                WHITESPACE " "
+                R_CURLY "}"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        LET_STMT
+          LET_KW "let"
+          WHITESPACE " "
+          IDENT_PAT
+            NAME
+              IDENT "b"
+          WHITESPACE " "
+          EQ "="
+          WHITESPACE " "
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "html"
+              BANG "!"
+              WHITESPACE " "
+              TOKEN_TREE
+                L_CURLY "{"
+                WHITESPACE " "
+                L_ANGLE "<"
+                IDENT "p"
+                R_ANGLE ">"
+                TOKEN_TREE
+                  L_CURLY "{"
+                  WHITESPACE " "
+                  IDENT "a"
+                  WHITESPACE " "
+                  IDENT "b"
+                  WHITESPACE " "
+                  R_CURLY "}"
+                L_ANGLE "<"
+                SLASH "/"
+                IDENT "p"
+                R_ANGLE ">"
+                L_ANGLE "<"
+                IDENT "i"
+                R_ANGLE ">"
+                TOKEN_TREE
+                  L_CURLY "{"
+                  WHITESPACE " "
+                  IDENT "ok"
+                  TOKEN_TREE
+                    L_PAREN "("
+                    R_PAREN ")"
+                  WHITESPACE " "
+                  R_CURLY "}"
+                L_ANGLE "<"
+                SLASH "/"
+                IDENT "i"
+                R_ANGLE ">"
+                WHITESPACE " "
+                R_CURLY "}"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        LET_STMT
+          LET_KW "let"
+          WHITESPACE " "
+          IDENT_PAT
+            NAME
+              IDENT "c"
+          WHITESPACE " "
+          EQ "="
+          WHITESPACE " "
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "html"
+              BANG "!"
+              WHITESPACE " "
+              TOKEN_TREE
+                L_CURLY "{"
+                WHITESPACE " "
+                L_ANGLE "<"
+                IDENT "style"
+                R_ANGLE ">"
+                TOKEN_TREE
+                  L_CURLY "{"
+                  WHITESPACE " "
+                  TOKEN_TREE
+                    L_CURLY "{"
+                    WHITESPACE " "
+                    IDENT "color"
+                    COLON ":"
+                    WHITESPACE " "
+                    IDENT "red"
+                    WHITESPACE " "
+                    R_CURLY "}"
+                  WHITESPACE " "
+                  IDENT "x"
+                  WHITESPACE " "
+                  TOKEN_TREE
+                    L_CURLY "{"
+                    WHITESPACE " "
+                    IDENT "inner"
+                    TOKEN_TREE
+                      L_PAREN "("
+                      R_PAREN ")"
+                    WHITESPACE " "
+                    R_CURLY "}"
+                  WHITESPACE " "
+                  R_CURLY "}"
+                L_ANGLE "<"
+                SLASH "/"
+                IDENT "style"
+                R_ANGLE ">"
+                WHITESPACE " "
+                R_CURLY "}"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        LET_STMT
+          LET_KW "let"
+          WHITESPACE " "
+          IDENT_PAT
+            NAME
+              IDENT "d"
+          WHITESPACE " "
+          EQ "="
+          WHITESPACE " "
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "html"
+              BANG "!"
+              WHITESPACE " "
+              TOKEN_TREE
+                L_CURLY "{"
+                WHITESPACE " "
+                L_ANGLE "<"
+                IDENT "p"
+                R_ANGLE ">"
+                IDENT "no"
+                WHITESPACE " "
+                IDENT "holes"
+                L_ANGLE "<"
+                SLASH "/"
+                IDENT "p"
+                R_ANGLE ">"
+                WHITESPACE " "
+                R_CURLY "}"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        LET_STMT
+          LET_KW "let"
+          WHITESPACE " "
+          IDENT_PAT
+            NAME
+              IDENT "e"
+          WHITESPACE " "
+          EQ "="
+          WHITESPACE " "
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "html"
+              BANG "!"
+              WHITESPACE " "
+              TOKEN_TREE
+                L_CURLY "{"
+                WHITESPACE " "
+                L_ANGLE "<"
+                IDENT "ul"
+                R_ANGLE ">"
+                TOKEN_TREE
+                  L_CURLY "{"
+                  WHITESPACE " "
+                  IDENT "vec"
+                  BANG "!"
+                  TOKEN_TREE
+                    L_BRACK "["
+                    INT_NUMBER "1"
+                    COMMA ","
+                    WHITESPACE " "
+                    INT_NUMBER "2"
+                    R_BRACK "]"
+                  WHITESPACE " "
+                  R_CURLY "}"
+                L_ANGLE "<"
+                SLASH "/"
+                IDENT "ul"
+                R_ANGLE ">"
+                WHITESPACE " "
+                R_CURLY "}"
+          SEMICOLON ";"
+        WHITESPACE "\n"
+        R_CURLY "}"
+  WHITESPACE "\n"
+overlay html! 50..113
+  TOKEN_TREE
+    L_CURLY "{"
+    WHITESPACE " "
+    L_ANGLE "<"
+    IDENT "div"
+    WHITESPACE " "
+    IDENT "class"
+    EQ "="
+    BLOCK_EXPR
+      STMT_LIST
+        L_CURLY "{"
+        METHOD_CALL_EXPR
+          PATH_EXPR
+            PATH
+              PATH_SEGMENT
+                NAME_REF
+                  IDENT "cls"
+          DOT "."
+          NAME_REF
+            IDENT "unwrap"
+          ARG_LIST
+            L_PAREN "("
+            R_PAREN ")"
+        R_CURLY "}"
+    R_ANGLE ">"
+    L_ANGLE "<"
+    IDENT "p"
+    R_ANGLE ">"
+    BLOCK_EXPR
+      STMT_LIST
+        L_CURLY "{"
+        WHITESPACE " "
+        METHOD_CALL_EXPR
+          PATH_EXPR
+            PATH
+              PATH_SEGMENT
+                NAME_REF
+                  IDENT "name"
+          DOT "."
+          NAME_REF
+            IDENT "to_string"
+          ARG_LIST
+            L_PAREN "("
+            R_PAREN ")"
+        WHITESPACE " "
+        R_CURLY "}"
+    L_ANGLE "<"
+    SLASH "/"
+    IDENT "p"
+    R_ANGLE ">"
+    L_ANGLE "<"
+    SLASH "/"
+    IDENT "div"
+    R_ANGLE ">"
+    WHITESPACE " "
+    R_CURLY "}"
+overlay html! 133..166
+  TOKEN_TREE
+    L_CURLY "{"
+    WHITESPACE " "
+    L_ANGLE "<"
+    IDENT "p"
+    R_ANGLE ">"
+    L_CURLY "{"
+    WHITESPACE " "
+    IDENT "a"
+    WHITESPACE " "
+    IDENT "b"
+    WHITESPACE " "
+    R_CURLY "}"
+    L_ANGLE "<"
+    SLASH "/"
+    IDENT "p"
+    R_ANGLE ">"
+    L_ANGLE "<"
+    IDENT "i"
+    R_ANGLE ">"
+    BLOCK_EXPR
+      STMT_LIST
+        L_CURLY "{"
+        WHITESPACE " "
+        CALL_EXPR
+          PATH_EXPR
+            PATH
+              PATH_SEGMENT
+                NAME_REF
+                  IDENT "ok"
+          ARG_LIST
+            L_PAREN "("
+            R_PAREN ")"
+        WHITESPACE " "
+        R_CURLY "}"
+    L_ANGLE "<"
+    SLASH "/"
+    IDENT "i"
+    R_ANGLE ">"
+    WHITESPACE " "
+    R_CURLY "}"
+overlay html! 186..237
+  TOKEN_TREE
+    L_CURLY "{"
+    WHITESPACE " "
+    L_ANGLE "<"
+    IDENT "style"
+    R_ANGLE ">"
+    L_CURLY "{"
+    WHITESPACE " "
+    L_CURLY "{"
+    WHITESPACE " "
+    IDENT "color"
+    COLON ":"
+    WHITESPACE " "
+    IDENT "red"
+    WHITESPACE " "
+    R_CURLY "}"
+    WHITESPACE " "
+    IDENT "x"
+    WHITESPACE " "
+    BLOCK_EXPR
+      STMT_LIST
+        L_CURLY "{"
+        WHITESPACE " "
+        CALL_EXPR
+          PATH_EXPR
+            PATH
+              PATH_SEGMENT
+                NAME_REF
+                  IDENT "inner"
+          ARG_LIST
+            L_PAREN "("
+            R_PAREN ")"
+        WHITESPACE " "
+        R_CURLY "}"
+    WHITESPACE " "
+    R_CURLY "}"
+    L_ANGLE "<"
+    SLASH "/"
+    IDENT "style"
+    R_ANGLE ">"
+    WHITESPACE " "
+    R_CURLY "}"
+overlay html! 296..323
+  TOKEN_TREE
+    L_CURLY "{"
+    WHITESPACE " "
+    L_ANGLE "<"
+    IDENT "ul"
+    R_ANGLE ">"
+    BLOCK_EXPR
+      STMT_LIST
+        L_CURLY "{"
+        WHITESPACE " "
+        MACRO_EXPR
+          MACRO_CALL
+            PATH
+              PATH_SEGMENT
+                NAME_REF
+                  IDENT "vec"
+            BANG "!"
+            TOKEN_TREE
+              L_BRACK "["
+              INT_NUMBER "1"
+              COMMA ","
+              WHITESPACE " "
+              INT_NUMBER "2"
+              R_BRACK "]"
+        WHITESPACE " "
+        R_CURLY "}"
+    L_ANGLE "<"
+    SLASH "/"
+    IDENT "ul"
+    R_ANGLE ">"
+    WHITESPACE " "
+    R_CURLY "}"
+overlay vec! (nested) 308..314
+  ARRAY_EXPR
+    L_BRACK "["
+    LITERAL
+      INT_NUMBER "1"
+    COMMA ","
+    WHITESPACE " "
+    LITERAL
+      INT_NUMBER "2"
+    R_BRACK "]"

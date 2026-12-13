@@ -1,0 +1,479 @@
+SOURCE_FILE
+  MACRO_CALL
+    COMMENT "//@ macros: items=declare stmts=defer"
+    WHITESPACE "\n"
+    PATH
+      PATH_SEGMENT
+        NAME_REF
+          IDENT "thread_local"
+    BANG "!"
+    WHITESPACE " "
+    TOKEN_TREE
+      L_CURLY "{"
+      WHITESPACE "\n    "
+      OUTER_DOC_COMMENT "/// Docs."
+      WHITESPACE "\n    "
+      STATIC_KW "static"
+      WHITESPACE " "
+      IDENT "A"
+      COLON ":"
+      WHITESPACE " "
+      IDENT "Cell"
+      L_ANGLE "<"
+      IDENT "u32"
+      R_ANGLE ">"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      CONST_KW "const"
+      WHITESPACE " "
+      TOKEN_TREE
+        L_CURLY "{"
+        WHITESPACE " "
+        IDENT "Cell"
+        COLON ":"
+        COLON ":"
+        IDENT "new"
+        TOKEN_TREE
+          L_PAREN "("
+          INT_NUMBER "0"
+          R_PAREN ")"
+        WHITESPACE " "
+        R_CURLY "}"
+      SEMICOLON ";"
+      WHITESPACE "\n    "
+      PUB_KW "pub"
+      WHITESPACE " "
+      STATIC_KW "static"
+      WHITESPACE " "
+      IDENT "B"
+      COLON ":"
+      WHITESPACE " "
+      IDENT "RefCell"
+      L_ANGLE "<"
+      IDENT "Vec"
+      L_ANGLE "<"
+      IDENT "u8"
+      R_ANGLE ">"
+      R_ANGLE ">"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      IDENT "RefCell"
+      COLON ":"
+      COLON ":"
+      IDENT "new"
+      TOKEN_TREE
+        L_PAREN "("
+        IDENT "make"
+        TOKEN_TREE
+          L_PAREN "("
+          R_PAREN ")"
+        DOT "."
+        IDENT "unwrap"
+        TOKEN_TREE
+          L_PAREN "("
+          R_PAREN ")"
+        R_PAREN ")"
+      SEMICOLON ";"
+      WHITESPACE "\n"
+      R_CURLY "}"
+  WHITESPACE "\n"
+  MACRO_CALL
+    PATH
+      PATH_SEGMENT
+        NAME_REF
+          IDENT "thread_local"
+    BANG "!"
+    TOKEN_TREE
+      L_PAREN "("
+      STATIC_KW "static"
+      WHITESPACE " "
+      IDENT "C"
+      COLON ":"
+      WHITESPACE " "
+      IDENT "u8"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      INT_NUMBER "1"
+      SEMICOLON ";"
+      R_PAREN ")"
+    SEMICOLON ";"
+  WHITESPACE "\n"
+  MACRO_CALL
+    PATH
+      PATH_SEGMENT
+        NAME_REF
+          IDENT "thread_local"
+    BANG "!"
+    TOKEN_TREE
+      L_PAREN "("
+      STATIC_KW "static"
+      WHITESPACE " "
+      IDENT "D"
+      COLON ":"
+      WHITESPACE " "
+      IDENT "u8"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      INT_NUMBER "1"
+      R_PAREN ")"
+    SEMICOLON ";"
+  WHITESPACE "\n"
+  MACRO_CALL
+    PATH
+      PATH_SEGMENT
+        NAME_REF
+          IDENT "declare"
+    BANG "!"
+    WHITESPACE " "
+    TOKEN_TREE
+      L_CURLY "{"
+      WHITESPACE " "
+      STRUCT_KW "struct"
+      WHITESPACE " "
+      IDENT "S"
+      SEMICOLON ";"
+      WHITESPACE " "
+      FN_KW "fn"
+      WHITESPACE " "
+      IDENT "g"
+      TOKEN_TREE
+        L_PAREN "("
+        R_PAREN ")"
+      WHITESPACE " "
+      TOKEN_TREE
+        L_CURLY "{"
+        R_CURLY "}"
+      WHITESPACE " "
+      R_CURLY "}"
+  WHITESPACE "\n"
+  FN
+    FN_KW "fn"
+    WHITESPACE " "
+    NAME
+      IDENT "f"
+    PARAM_LIST
+      L_PAREN "("
+      R_PAREN ")"
+    WHITESPACE " "
+    BLOCK_EXPR
+      STMT_LIST
+        L_CURLY "{"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "defer"
+              BANG "!"
+              WHITESPACE " "
+              TOKEN_TREE
+                L_CURLY "{"
+                WHITESPACE " "
+                LET_KW "let"
+                WHITESPACE " "
+                IDENT "g"
+                WHITESPACE " "
+                EQ "="
+                WHITESPACE " "
+                IDENT "lock"
+                DOT "."
+                IDENT "lock"
+                TOKEN_TREE
+                  L_PAREN "("
+                  R_PAREN ")"
+                DOT "."
+                IDENT "unwrap"
+                TOKEN_TREE
+                  L_PAREN "("
+                  R_PAREN ")"
+                SEMICOLON ";"
+                WHITESPACE " "
+                IDENT "drop"
+                TOKEN_TREE
+                  L_PAREN "("
+                  IDENT "g"
+                  R_PAREN ")"
+                WHITESPACE " "
+                R_CURLY "}"
+        WHITESPACE "\n    "
+        EXPR_STMT
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "defer"
+              BANG "!"
+              TOKEN_TREE
+                L_PAREN "("
+                IDENT "cleanup"
+                TOKEN_TREE
+                  L_PAREN "("
+                  R_PAREN ")"
+                R_PAREN ")"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        MACRO_EXPR
+          MACRO_CALL
+            PATH
+              PATH_SEGMENT
+                NAME_REF
+                  IDENT "defer"
+            BANG "!"
+            WHITESPACE " "
+            TOKEN_TREE
+              L_CURLY "{"
+              R_CURLY "}"
+        WHITESPACE "\n"
+        R_CURLY "}"
+  WHITESPACE "\n"
+overlay thread_local! 52..187
+  MACRO_ITEMS
+    L_CURLY "{"
+    WHITESPACE "\n    "
+    STATIC
+      DOC_COMMENT
+        OUTER_DOC_COMMENT "/// Docs."
+      WHITESPACE "\n    "
+      STATIC_KW "static"
+      WHITESPACE " "
+      NAME
+        IDENT "A"
+      COLON ":"
+      WHITESPACE " "
+      PATH_TYPE
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "Cell"
+            GENERIC_ARG_LIST
+              L_ANGLE "<"
+              TYPE_ARG
+                PATH_TYPE
+                  PATH
+                    PATH_SEGMENT
+                      NAME_REF
+                        IDENT "u32"
+              R_ANGLE ">"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      BLOCK_EXPR
+        CONST_KW "const"
+        WHITESPACE " "
+        STMT_LIST
+          L_CURLY "{"
+          WHITESPACE " "
+          CALL_EXPR
+            PATH_EXPR
+              PATH
+                PATH
+                  PATH_SEGMENT
+                    NAME_REF
+                      IDENT "Cell"
+                COLON ":"
+                COLON ":"
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "new"
+            ARG_LIST
+              L_PAREN "("
+              LITERAL
+                INT_NUMBER "0"
+              R_PAREN ")"
+          WHITESPACE " "
+          R_CURLY "}"
+      SEMICOLON ";"
+    WHITESPACE "\n    "
+    STATIC
+      VISIBILITY
+        PUB_KW "pub"
+      WHITESPACE " "
+      STATIC_KW "static"
+      WHITESPACE " "
+      NAME
+        IDENT "B"
+      COLON ":"
+      WHITESPACE " "
+      PATH_TYPE
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "RefCell"
+            GENERIC_ARG_LIST
+              L_ANGLE "<"
+              TYPE_ARG
+                PATH_TYPE
+                  PATH
+                    PATH_SEGMENT
+                      NAME_REF
+                        IDENT "Vec"
+                      GENERIC_ARG_LIST
+                        L_ANGLE "<"
+                        TYPE_ARG
+                          PATH_TYPE
+                            PATH
+                              PATH_SEGMENT
+                                NAME_REF
+                                  IDENT "u8"
+                        R_ANGLE ">"
+              R_ANGLE ">"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      CALL_EXPR
+        PATH_EXPR
+          PATH
+            PATH
+              PATH_SEGMENT
+                NAME_REF
+                  IDENT "RefCell"
+            COLON ":"
+            COLON ":"
+            PATH_SEGMENT
+              NAME_REF
+                IDENT "new"
+        ARG_LIST
+          L_PAREN "("
+          METHOD_CALL_EXPR
+            CALL_EXPR
+              PATH_EXPR
+                PATH
+                  PATH_SEGMENT
+                    NAME_REF
+                      IDENT "make"
+              ARG_LIST
+                L_PAREN "("
+                R_PAREN ")"
+            DOT "."
+            NAME_REF
+              IDENT "unwrap"
+            ARG_LIST
+              L_PAREN "("
+              R_PAREN ")"
+          R_PAREN ")"
+      SEMICOLON ";"
+    WHITESPACE "\n"
+    R_CURLY "}"
+overlay thread_local! 201..220
+  MACRO_ITEMS
+    L_PAREN "("
+    STATIC
+      STATIC_KW "static"
+      WHITESPACE " "
+      NAME
+        IDENT "C"
+      COLON ":"
+      WHITESPACE " "
+      PATH_TYPE
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "u8"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      LITERAL
+        INT_NUMBER "1"
+      SEMICOLON ";"
+    R_PAREN ")"
+overlay declare! 264..287
+  MACRO_ITEMS
+    L_CURLY "{"
+    WHITESPACE " "
+    STRUCT
+      STRUCT_KW "struct"
+      WHITESPACE " "
+      NAME
+        IDENT "S"
+      SEMICOLON ";"
+    WHITESPACE " "
+    FN
+      FN_KW "fn"
+      WHITESPACE " "
+      NAME
+        IDENT "g"
+      PARAM_LIST
+        L_PAREN "("
+        R_PAREN ")"
+      WHITESPACE " "
+      BLOCK_EXPR
+        STMT_LIST
+          L_CURLY "{"
+          R_CURLY "}"
+    WHITESPACE " "
+    R_CURLY "}"
+overlay defer! 308..349
+  MACRO_STMTS
+    L_CURLY "{"
+    WHITESPACE " "
+    LET_STMT
+      LET_KW "let"
+      WHITESPACE " "
+      IDENT_PAT
+        NAME
+          IDENT "g"
+      WHITESPACE " "
+      EQ "="
+      WHITESPACE " "
+      METHOD_CALL_EXPR
+        METHOD_CALL_EXPR
+          PATH_EXPR
+            PATH
+              PATH_SEGMENT
+                NAME_REF
+                  IDENT "lock"
+          DOT "."
+          NAME_REF
+            IDENT "lock"
+          ARG_LIST
+            L_PAREN "("
+            R_PAREN ")"
+        DOT "."
+        NAME_REF
+          IDENT "unwrap"
+        ARG_LIST
+          L_PAREN "("
+          R_PAREN ")"
+      SEMICOLON ";"
+    WHITESPACE " "
+    CALL_EXPR
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "drop"
+      ARG_LIST
+        L_PAREN "("
+        PATH_EXPR
+          PATH
+            PATH_SEGMENT
+              NAME_REF
+                IDENT "g"
+        R_PAREN ")"
+    WHITESPACE " "
+    R_CURLY "}"
+overlay defer! 360..371
+  MACRO_STMTS
+    L_PAREN "("
+    EXPR_STMT
+      CALL_EXPR
+        PATH_EXPR
+          PATH
+            PATH_SEGMENT
+              NAME_REF
+                IDENT "cleanup"
+        ARG_LIST
+          L_PAREN "("
+          R_PAREN ")"
+    R_PAREN ")"
+overlay defer! 384..386
+  MACRO_STMTS
+    L_CURLY "{"
+    R_CURLY "}"

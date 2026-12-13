@@ -1,0 +1,407 @@
+SOURCE_FILE
+  FN
+    COMMENT "//@ macros: message=objc2::msg_send"
+    WHITESPACE "\n"
+    FN_KW "fn"
+    WHITESPACE " "
+    NAME
+      IDENT "f"
+    PARAM_LIST
+      L_PAREN "("
+      R_PAREN ")"
+    WHITESPACE " "
+    BLOCK_EXPR
+      STMT_LIST
+        L_CURLY "{"
+        WHITESPACE "\n    "
+        LET_STMT
+          LET_KW "let"
+          WHITESPACE " "
+          IDENT_PAT
+            NAME
+              IDENT "n"
+          COLON ":"
+          WHITESPACE " "
+          PATH_TYPE
+            PATH
+              PATH_SEGMENT
+                NAME_REF
+                  IDENT "usize"
+          WHITESPACE " "
+          EQ "="
+          WHITESPACE " "
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "msg_send"
+              BANG "!"
+              TOKEN_TREE
+                L_BRACK "["
+                IDENT "obj"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "count"
+                R_BRACK "]"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        LET_STMT
+          LET_KW "let"
+          WHITESPACE " "
+          WILDCARD_PAT
+            UNDERSCORE "_"
+          COLON ":"
+          WHITESPACE " "
+          TUPLE_TYPE
+            L_PAREN "("
+            R_PAREN ")"
+          WHITESPACE " "
+          EQ "="
+          WHITESPACE " "
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "msg_send"
+              BANG "!"
+              TOKEN_TREE
+                L_BRACK "["
+                AMP "&"
+                STAR "*"
+                IDENT "view"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "setFrame"
+                COLON ":"
+                WHITESPACE " "
+                IDENT "rect"
+                DOT "."
+                IDENT "unwrap"
+                TOKEN_TREE
+                  L_PAREN "("
+                  R_PAREN ")"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "display"
+                COLON ":"
+                WHITESPACE " "
+                TRUE_KW "true"
+                R_BRACK "]"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        LET_STMT
+          LET_KW "let"
+          WHITESPACE " "
+          IDENT_PAT
+            NAME
+              IDENT "s"
+          WHITESPACE " "
+          EQ "="
+          WHITESPACE " "
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "msg_send"
+              BANG "!"
+              TOKEN_TREE
+                L_BRACK "["
+                SUPER_KW "super"
+                TOKEN_TREE
+                  L_PAREN "("
+                  IDENT "this"
+                  R_PAREN ")"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "init"
+                R_BRACK "]"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        LET_STMT
+          LET_KW "let"
+          WHITESPACE " "
+          IDENT_PAT
+            NAME
+              IDENT "old"
+          WHITESPACE " "
+          EQ "="
+          WHITESPACE " "
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "msg_send"
+              BANG "!"
+              TOKEN_TREE
+                L_BRACK "["
+                IDENT "obj"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "setA"
+                COLON ":"
+                WHITESPACE " "
+                INT_NUMBER "1"
+                WHITESPACE " "
+                IDENT "b"
+                COLON ":"
+                WHITESPACE " "
+                IDENT "x"
+                DOT "."
+                IDENT "get"
+                TOKEN_TREE
+                  L_PAREN "("
+                  R_PAREN ")"
+                R_BRACK "]"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        LET_STMT
+          LET_KW "let"
+          WHITESPACE " "
+          WILDCARD_PAT
+            UNDERSCORE "_"
+          COLON ":"
+          WHITESPACE " "
+          TUPLE_TYPE
+            L_PAREN "("
+            R_PAREN ")"
+          WHITESPACE " "
+          EQ "="
+          WHITESPACE " "
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "msg_send"
+              BANG "!"
+              TOKEN_TREE
+                L_BRACK "["
+                IDENT "obj"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "setValue"
+                COLON ":"
+                WHITESPACE " "
+                UNDERSCORE "_"
+                COMMA ","
+                WHITESPACE " "
+                IDENT "forKey"
+                COLON ":"
+                WHITESPACE " "
+                IDENT "key"
+                R_BRACK "]"
+          SEMICOLON ";"
+        WHITESPACE "\n    "
+        LET_STMT
+          LET_KW "let"
+          WHITESPACE " "
+          WILDCARD_PAT
+            UNDERSCORE "_"
+          COLON ":"
+          WHITESPACE " "
+          TUPLE_TYPE
+            L_PAREN "("
+            R_PAREN ")"
+          WHITESPACE " "
+          EQ "="
+          WHITESPACE " "
+          MACRO_EXPR
+            MACRO_CALL
+              PATH
+                PATH_SEGMENT
+                  NAME_REF
+                    IDENT "msg_send"
+              BANG "!"
+              TOKEN_TREE
+                L_BRACK "["
+                IDENT "obj"
+                COMMA ","
+                WHITESPACE " "
+                TYPE_KW "type"
+                COLON ":"
+                WHITESPACE " "
+                INT_NUMBER "1"
+                COMMA ","
+                WHITESPACE " "
+                MOVE_KW "move"
+                COLON ":"
+                WHITESPACE " "
+                INT_NUMBER "2"
+                R_BRACK "]"
+          SEMICOLON ";"
+        WHITESPACE "\n"
+        R_CURLY "}"
+  WHITESPACE "\n"
+overlay msg_send! 73..85
+  ARG_LIST
+    L_BRACK "["
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "obj"
+    COMMA ","
+    WHITESPACE " "
+    NAME_REF
+      IDENT "count"
+    R_BRACK "]"
+overlay msg_send! 112..160
+  ARG_LIST
+    L_BRACK "["
+    REF_EXPR
+      AMP "&"
+      PREFIX_EXPR
+        STAR "*"
+        PATH_EXPR
+          PATH
+            PATH_SEGMENT
+              NAME_REF
+                IDENT "view"
+    COMMA ","
+    WHITESPACE " "
+    RECORD_EXPR_FIELD
+      NAME_REF
+        IDENT "setFrame"
+      COLON ":"
+      WHITESPACE " "
+      METHOD_CALL_EXPR
+        PATH_EXPR
+          PATH
+            PATH_SEGMENT
+              NAME_REF
+                IDENT "rect"
+        DOT "."
+        NAME_REF
+          IDENT "unwrap"
+        ARG_LIST
+          L_PAREN "("
+          R_PAREN ")"
+    COMMA ","
+    WHITESPACE " "
+    RECORD_EXPR_FIELD
+      NAME_REF
+        IDENT "display"
+      COLON ":"
+      WHITESPACE " "
+      LITERAL
+        TRUE_KW "true"
+    R_BRACK "]"
+overlay msg_send! 183..202
+  ARG_LIST
+    L_BRACK "["
+    CALL_EXPR
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              SUPER_KW "super"
+      ARG_LIST
+        L_PAREN "("
+        PATH_EXPR
+          PATH
+            PATH_SEGMENT
+              NAME_REF
+                IDENT "this"
+        R_PAREN ")"
+    COMMA ","
+    WHITESPACE " "
+    NAME_REF
+      IDENT "init"
+    R_BRACK "]"
+overlay msg_send! 227..252
+  ARG_LIST
+    L_BRACK "["
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "obj"
+    COMMA ","
+    WHITESPACE " "
+    RECORD_EXPR_FIELD
+      NAME_REF
+        IDENT "setA"
+      COLON ":"
+      WHITESPACE " "
+      LITERAL
+        INT_NUMBER "1"
+    WHITESPACE " "
+    RECORD_EXPR_FIELD
+      NAME_REF
+        IDENT "b"
+      COLON ":"
+      WHITESPACE " "
+      METHOD_CALL_EXPR
+        PATH_EXPR
+          PATH
+            PATH_SEGMENT
+              NAME_REF
+                IDENT "x"
+        DOT "."
+        NAME_REF
+          IDENT "get"
+        ARG_LIST
+          L_PAREN "("
+          R_PAREN ")"
+    R_BRACK "]"
+overlay msg_send! 279..310
+  ARG_LIST
+    L_BRACK "["
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "obj"
+    COMMA ","
+    WHITESPACE " "
+    RECORD_EXPR_FIELD
+      NAME_REF
+        IDENT "setValue"
+      COLON ":"
+      WHITESPACE " "
+      UNDERSCORE_EXPR
+        UNDERSCORE "_"
+    COMMA ","
+    WHITESPACE " "
+    RECORD_EXPR_FIELD
+      NAME_REF
+        IDENT "forKey"
+      COLON ":"
+      WHITESPACE " "
+      PATH_EXPR
+        PATH
+          PATH_SEGMENT
+            NAME_REF
+              IDENT "key"
+    R_BRACK "]"
+overlay msg_send! 337..360
+  ARG_LIST
+    L_BRACK "["
+    PATH_EXPR
+      PATH
+        PATH_SEGMENT
+          NAME_REF
+            IDENT "obj"
+    COMMA ","
+    WHITESPACE " "
+    RECORD_EXPR_FIELD
+      NAME_REF
+        TYPE_KW "type"
+      COLON ":"
+      WHITESPACE " "
+      LITERAL
+        INT_NUMBER "1"
+    COMMA ","
+    WHITESPACE " "
+    RECORD_EXPR_FIELD
+      NAME_REF
+        MOVE_KW "move"
+      COLON ":"
+      WHITESPACE " "
+      LITERAL
+        INT_NUMBER "2"
+    R_BRACK "]"

@@ -1,21 +1,22 @@
-//! The macro overlay: a side tree with the arguments of well-known std macros parsed as
-//! expressions.
+//! The macro overlay: a side tree with the bodies of known macros parsed by a body shape.
 //!
-//! rust-analyzer (and so our main tree) keeps macro arguments as a flat `TOKEN_TREE`. For a
-//! fixed set of std macros whose arguments are ordinary expressions, we parse the token tree a
-//! second time and store the result here. Overlay nodes use the same column layout as [`Tree`],
-//! and their `first_tok`/`last_tok` are indices into the **main tree's** token arrays (the side
-//! tree has no tokens of its own). The main tree is never changed.
+//! rust-analyzer (and so our main tree) keeps a macro's body as a flat `TOKEN_TREE`. For known
+//! macros we parse the token tree a second time with the grammar of the body's [`Shape`] and
+//! store the result here. Overlay nodes use the same column layout as [`Tree`], and their
+//! `first_tok`/`last_tok` are indices into the **main tree's** token arrays (the side tree has
+//! no tokens of its own). The main tree is never changed.
 //!
 //! Inside a token tree the main tree has one token per lexer token, so token indices map one to
 //! one. A glued operator such as `>>` spans two main tokens (`>` `>`). A tuple-field float such
 //! as the `0.1` of `x.0.1` is already three main tokens (`0` `.` `1`, see
 //! `Lexed::split_tuple_floats`), so each `FIELD_EXPR` and `NAME_REF` has its own span.
 //!
-//! Recognised macros (by the last path segment, with an optional `std::`/`core::`/`alloc::`
-//! prefix): see [`MACROS`], plus the paths of [`MacroPaths`] (`"macros": {"exprArgs": [...]}` in
-//! `nlint.json`), whose arguments are parsed like `format!`'s. A call whose arguments do not
-//! parse cleanly gets no overlay.
+//! Known macros: the std macros of [`MACROS`] (by the last path segment, with an optional
+//! `std::`/`core::`/`alloc::` prefix), then the paths of [`MacroPaths`] (`"macros"` in
+//! `nlint.json`, one key per shape of [`Shape::CONFIG`]). The root of a call's overlay covers
+//! the whole token tree, delimiters included. A body that no tried shape parses cleanly gets
+//! no overlay. For [`Shape::Holes`] the root is a `TOKEN_TREE` built here, and only the
+//! `{ .. }` groups inside it are parsed (each a sub-range of the token tree).
 //!
 //! [`Overlay::merged`] splices the overlay into a copy of the main tree, each overlay root as the
 //! last child of its `MACRO_CALL`, for consumers that walk one tree (built-in rules, flows and
@@ -31,7 +32,7 @@ use super::parser::Parser;
 use super::tree::run_parser;
 use super::{Edition, Kind, NO_PARENT, NodeId, Tree};
 
-/// How a macro's arguments are parsed.
+/// How a macro's body is parsed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
     /// `(a, b, name = c)` as an `ARG_LIST` (named arguments are `FORMAT_ARGS_ARG`).
@@ -40,9 +41,38 @@ pub enum Shape {
     Array,
     /// `(expr, pat if guard)` as an `ARG_LIST` with the expression and a `MATCH_ARM`.
     Matches,
+    /// `(target: "db", ?x, a.b = %v, "fmt {}", y)` (log and tracing style) as an `ARG_LIST`:
+    /// `label: expr` is a `RECORD_EXPR_FIELD`, `key = value` a `FORMAT_ARGS_ARG`.
+    LogArgs,
+    /// One JSON-like value, as an `ARG_LIST`: `[..]` is an `ARRAY_EXPR`, `{..}` a
+    /// `RECORD_EXPR_FIELD_LIST` of `RECORD_EXPR_FIELD`s, `null` a `LITERAL`.
+    Json,
+    /// `[receiver, part: arg, part: arg]` (a message send) as an `ARG_LIST`.
+    Message,
+    /// Items, as a `MACRO_ITEMS`.
+    Items,
+    /// The statements of a block, as a `MACRO_STMTS`.
+    Stmts,
+    /// Any tokens, with each outermost `{ .. }` group that parses as a block as a `BLOCK_EXPR`
+    /// child of a `TOKEN_TREE`.
+    Holes,
 }
 
-/// The macros that get an overlay, and the shape of their arguments.
+impl Shape {
+    /// The keys of `macros` in `nlint.json` and their shapes, in the order they are tried for a
+    /// call that matches paths under several keys (narrowest grammar first).
+    pub const CONFIG: [(&'static str, Shape); 7] = [
+        ("exprArgs", Shape::Args),
+        ("logArgs", Shape::LogArgs),
+        ("json", Shape::Json),
+        ("message", Shape::Message),
+        ("items", Shape::Items),
+        ("stmts", Shape::Stmts),
+        ("holes", Shape::Holes),
+    ];
+}
+
+/// The macros that get an overlay, and the shape of their body.
 pub const MACROS: &[(&str, Shape)] = &[
     ("assert", Shape::Args),
     ("assert_eq", Shape::Args),
@@ -59,6 +89,7 @@ pub const MACROS: &[(&str, Shape)] = &[
     ("panic", Shape::Args),
     ("print", Shape::Args),
     ("println", Shape::Args),
+    ("thread_local", Shape::Items),
     ("todo", Shape::Args),
     ("unimplemented", Shape::Args),
     ("unreachable", Shape::Args),
@@ -67,54 +98,75 @@ pub const MACROS: &[(&str, Shape)] = &[
     ("writeln", Shape::Args),
 ];
 
-/// Extra macros whose arguments are ordinary expressions (parsed with [`Shape::Args`]), from
-/// `"macros": {"exprArgs": ["log::info", ...]}` in `nlint.json`.
+/// Extra macros and the shapes of their bodies, from `"macros"` in `nlint.json`
+/// (`{"exprArgs": ["log::info"], "json": ["serde_json::json"], ...}`, keys in [`Shape::CONFIG`]).
 ///
 /// A configured path `a::b::name` matches a call written with any non-empty suffix of it:
 /// `name!`, `b::name!`, `a::b::name!` (a leading `::` is ignored). Paths are not resolved, so
-/// `name!` matches whichever `name` macro is in scope.
+/// `name!` matches whichever `name` macro is in scope, and one call can match paths under
+/// several keys: their shapes are tried in [`Shape::CONFIG`] order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MacroPaths {
-    paths: Vec<Vec<String>>,
+    /// Path segments and the bit of their shape's index in [`Shape::CONFIG`].
+    paths: Vec<(Vec<String>, u8)>,
 }
 
 impl MacroPaths {
-    /// Parses `a::b::name` paths. `Err` names the first invalid entry.
-    pub fn parse(paths: &[String]) -> Result<MacroPaths, String> {
-        let mut out = MacroPaths::default();
-        for p in paths {
+    /// Adds `a::b::name` paths with `shape` (one of [`Shape::CONFIG`]). `Err` names the first
+    /// invalid entry.
+    pub fn add(&mut self, shape: Shape, paths: &[String]) -> Result<(), String> {
+        let Some(index) = Shape::CONFIG.iter().position(|&(_, s)| s == shape) else {
+            return Err(format!("{shape:?} is not a configurable shape"));
+        };
+        let bit = 1u8 << index;
+        let segments_of = |p: &str| -> Option<Vec<String>> {
             let body = p.strip_prefix("::").unwrap_or(p);
-            let segments: Vec<String> = body.split("::").map(str::to_string).collect();
-            let ident = |s: &String| {
+            let ident = |s: &str| {
                 s.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic())
                     && s.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
             };
-            if !segments.iter().all(ident) {
+            let segments: Vec<String> = body.split("::").map(str::to_string).collect();
+            segments.iter().all(|s| ident(s)).then_some(segments)
+        };
+        for p in paths {
+            let Some(segments) = segments_of(p) else {
+                // Suggest the path without its `!` when that is all that is wrong.
+                let fixed = p.strip_suffix('!').filter(|f| segments_of(f).is_some());
+                let example = fixed.unwrap_or("log::info");
                 return Err(format!(
-                    "`{p}` is not a macro path (write it like `log::info`, without `!`)"
+                    "`{p}` is not a macro path (write it like `{example}`, without `!`)"
                 ));
-            }
-            if !out.paths.contains(&segments) {
-                out.paths.push(segments);
+            };
+            match self.paths.iter_mut().find(|(s, _)| *s == segments) {
+                Some((_, bits)) => *bits |= bit,
+                None => self.paths.push((segments, bit)),
             }
         }
-        Ok(out)
+        Ok(())
     }
 
     pub fn is_empty(&self) -> bool {
         self.paths.is_empty()
     }
 
-    /// Whether a call whose path has the identifiers `call` is one of these macros.
-    fn matches(&self, call: &[&str]) -> bool {
-        !call.is_empty()
-            && self.paths.iter().any(|p| {
-                p.len() >= call.len()
-                    && p[p.len() - call.len()..]
-                        .iter()
-                        .zip(call)
-                        .all(|(a, b)| a == b)
-            })
+    /// The shapes configured for a call whose path has the identifiers `call`: bit `i` is set
+    /// for `Shape::CONFIG[i]`.
+    fn mask(&self, call: &[&str]) -> u8 {
+        if call.is_empty() {
+            return 0;
+        }
+        let mut mask = 0u8;
+        for (p, bits) in &self.paths {
+            if p.len() >= call.len()
+                && p[p.len() - call.len()..]
+                    .iter()
+                    .zip(call)
+                    .all(|(a, b)| a == b)
+            {
+                mask |= bits;
+            }
+        }
+        mask
     }
 }
 
@@ -131,7 +183,8 @@ pub enum CallSite {
 pub struct MacroArgs {
     /// The `MACRO_CALL` node.
     pub call: CallSite,
-    /// The root of the parsed arguments in the overlay (`ARG_LIST` or `ARRAY_EXPR`).
+    /// The root of the parsed body in the overlay (`ARG_LIST`, `ARRAY_EXPR`, `MACRO_ITEMS`,
+    /// `MACRO_STMTS` or, for [`Shape::Holes`], `TOKEN_TREE`).
     pub root: NodeId,
 }
 
@@ -374,7 +427,8 @@ impl Overlay {
                 .find(|&c| self.kind(c) == SyntaxKind::PATH)
                 .map(|p| self.node_tokens(p)),
         };
-        path.and_then(|toks| macro_name(main, toks)).unwrap_or("?")
+        path.and_then(|toks| path_idents(main, toks).pop())
+            .unwrap_or("?")
     }
 }
 
@@ -399,16 +453,10 @@ fn path_idents(tree: &Tree, path: Range<u32>) -> Vec<&str> {
         .collect()
 }
 
-/// The argument shape of the macro whose path tokens are `path`, if it gets an overlay.
-fn shape_of(tree: &Tree, path: Range<u32>, extra: &MacroPaths) -> Option<Shape> {
-    if let Some(name) = macro_name(tree, path.clone())
-        && let Some(&(_, shape)) = MACROS.iter().find(|(n, _)| *n == name)
-    {
-        return Some(shape);
-    }
-    extra
-        .matches(&path_idents(tree, path))
-        .then_some(Shape::Args)
+/// The shape of a std macro ([`MACROS`]) whose path tokens are `path`.
+fn std_shape(tree: &Tree, path: Range<u32>) -> Option<Shape> {
+    let name = macro_name(tree, path)?;
+    MACROS.iter().find(|(n, _)| *n == name).map(|&(_, s)| s)
 }
 
 /// Builds the overlay for every recognised macro call in `tree`, with `extra` macros on top of
@@ -468,7 +516,9 @@ pub(crate) fn build(tree: &Tree, lexed: &Lexed, edition: Edition, extra: &MacroP
 
 /// Parses the token tree `tt` (main-tree token indices) of a call whose path tokens are `path`.
 /// Appends the nodes to `overlay` and returns the root, or `None` (leaving `overlay` unchanged)
-/// if the macro is neither in [`MACROS`] nor in `extra`, or its arguments do not parse cleanly.
+/// if the macro is neither in [`MACROS`] nor in `extra`, or no shape parses its body cleanly.
+/// A std macro has one shape; a configured one is tried with the shape of every matching
+/// entry, in [`Shape::CONFIG`] order. Unknown macros return before any lexer work.
 fn overlay_call(
     overlay: &mut Overlay,
     tree: &Tree,
@@ -478,8 +528,13 @@ fn overlay_call(
     path: Range<u32>,
     tt: Range<u32>,
 ) -> Option<NodeId> {
-    let shape = shape_of(tree, path, extra)?;
-    if tt.is_empty() {
+    let std = std_shape(tree, path.clone());
+    let mask = match std {
+        Some(_) => 0,
+        None if extra.is_empty() => 0,
+        None => extra.mask(&path_idents(tree, path)),
+    };
+    if (std.is_none() && mask == 0) || tt.is_empty() {
         return None;
     }
     // Inside a token tree, main-tree tokens and lexer tokens correspond one to one.
@@ -489,41 +544,161 @@ fn overlay_call(
     if lex_end > lexed.len() || lexed.start[lex_end] as usize != tree.token_range(tt.end - 1).end {
         return None;
     }
-    let entry: fn(&mut Parser<'_>) = match shape {
+    let config = Shape::CONFIG
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| mask & (1 << i) != 0)
+        .map(|(_, &(_, shape))| shape);
+    for shape in std.into_iter().chain(config) {
+        let root = match shape {
+            Shape::Holes => holes(overlay, tree, lexed, edition, lex_first, tt.clone()),
+            _ => {
+                let mark = overlay.node_kind.len();
+                let ok = parse_range(
+                    overlay,
+                    tree,
+                    lexed,
+                    edition,
+                    entry_of(shape),
+                    lex_first..lex_end,
+                    lex_first,
+                    tt.start,
+                    None,
+                );
+                ok.then_some(NodeId(mark as u32))
+            }
+        };
+        if root.is_some() {
+            return root;
+        }
+    }
+    None
+}
+
+fn entry_of(shape: Shape) -> fn(&mut Parser<'_>) {
+    match shape {
         Shape::Args => grammar::entry::overlay::arg_list,
         Shape::Array => grammar::entry::overlay::array,
         Shape::Matches => grammar::entry::overlay::matches,
-    };
+        Shape::LogArgs => grammar::entry::overlay::log_args,
+        Shape::Json => grammar::entry::overlay::json,
+        Shape::Items => grammar::entry::overlay::items,
+        Shape::Stmts => grammar::entry::overlay::stmts,
+        Shape::Message => grammar::entry::overlay::message,
+        Shape::Holes => grammar::entry::overlay::block,
+    }
+}
+
+/// Parses lexer tokens `range` with `entry` and appends the nodes to `overlay`, under `parent`
+/// when given. `lex_first`/`tok_first` are the lexer and main-tree indices of the token tree's
+/// first token. Returns false, leaving `overlay` unchanged, unless the parse is clean and
+/// consumes the whole range.
+#[allow(clippy::too_many_arguments)]
+fn parse_range(
+    overlay: &mut Overlay,
+    tree: &Tree,
+    lexed: &Lexed,
+    edition: Edition,
+    entry: fn(&mut Parser<'_>),
+    range: Range<usize>,
+    lex_first: usize,
+    tok_first: u32,
+    parent: Option<u32>,
+) -> bool {
     let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_parser(lexed, &tree.source, lex_first..lex_end, edition, entry)
+        run_parser(lexed, &tree.source, range.clone(), edition, entry)
     }));
-    let (steps, messages) = parsed.ok()?;
+    let Ok((steps, messages)) = parsed else {
+        return false;
+    };
     if !messages.is_empty() {
-        return None;
+        return false;
     }
     let mark = overlay.node_kind.len();
+    let first = tok_first + (range.start - lex_first) as u32;
     let mut sink = OverlaySink {
         o: overlay,
-        stack: Vec::new(),
+        stack: parent.into_iter().collect(),
+        base: usize::from(parent.is_some()),
         lex_first,
-        tok_first: tt.start,
-        next: tt.start,
+        tok_first,
+        next: first,
         last: None,
         failed: false,
     };
-    let all = intersperse_trivia(
-        lexed,
-        &tree.source,
-        lex_first..lex_end,
-        &steps,
-        &messages,
-        &mut sink,
-    );
+    let all = intersperse_trivia(lexed, &tree.source, range, &steps, &messages, &mut sink);
     if !all || sink.failed {
         overlay.truncate(mark);
+        return false;
+    }
+    true
+}
+
+/// `holes`: a `TOKEN_TREE` root over the whole body whose children are the `{ ... }` groups
+/// that parse as block expressions, outermost first. `None` when no group does.
+fn holes(
+    overlay: &mut Overlay,
+    tree: &Tree,
+    lexed: &Lexed,
+    edition: Edition,
+    lex_first: usize,
+    tt: Range<u32>,
+) -> Option<NodeId> {
+    let root = overlay.node_kind.len() as u32;
+    overlay.node_kind.push(SyntaxKind::TOKEN_TREE as u16);
+    overlay.node_parent.push(NO_PARENT);
+    overlay.node_first_tok.push(tt.start);
+    overlay.node_last_tok.push(tt.end - 1);
+    overlay.node_subtree_end.push(0);
+    let lex = |t: u32| lex_first + (t - tt.start) as usize;
+    let mut t = tt.start + 1;
+    while t + 1 < tt.end {
+        if tree.token_kind(t) != SyntaxKind::L_CURLY {
+            t += 1;
+            continue;
+        }
+        // The matching `}`: token trees are balanced.
+        let mut depth = 0u32;
+        let mut close = t;
+        for u in t..tt.end - 1 {
+            match tree.token_kind(u) {
+                SyntaxKind::L_CURLY => depth += 1,
+                SyntaxKind::R_CURLY => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = u;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if close == t {
+            break;
+        }
+        let entry = grammar::entry::overlay::block;
+        if parse_range(
+            overlay,
+            tree,
+            lexed,
+            edition,
+            entry,
+            lex(t)..lex(close) + 1,
+            lex_first,
+            tt.start,
+            Some(root),
+        ) {
+            t = close + 1;
+        } else {
+            t += 1;
+        }
+    }
+    if overlay.node_kind.len() as u32 == root + 1 {
+        overlay.truncate(root as usize);
         return None;
     }
-    Some(NodeId(mark as u32))
+    overlay.node_subtree_end[root as usize] = overlay.node_kind.len() as u32;
+    Some(NodeId(root))
 }
 
 impl Overlay {
@@ -539,6 +714,8 @@ impl Overlay {
 struct OverlaySink<'a> {
     o: &'a mut Overlay,
     stack: Vec<u32>,
+    /// Entries at the bottom of `stack` that are not ours to close (the root of `holes`).
+    base: usize,
     lex_first: usize,
     tok_first: u32,
     /// Main-tree index of the next token to be consumed.
@@ -575,6 +752,10 @@ impl Sink for OverlaySink<'_> {
     }
 
     fn exit(&mut self) {
+        if self.stack.len() <= self.base {
+            self.failed = true;
+            return;
+        }
         let Some(id) = self.stack.pop() else {
             self.failed = true;
             return;

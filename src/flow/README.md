@@ -65,7 +65,7 @@ These end a flow; where they hold a value they are the subject.
 - Calls whose callee is not a path: **curried** calls `make()(x)`, closures called in place `(|v| v)(x)`, field
   calls `(self.f)(x)`.
 - **Macro calls** (`vec![x]`, `format!(..)`). Their arguments are searched only for the macros nlint parses
-  (the std list and `macros.exprArgs`), when flows are built over the merged tree.
+  (the std list and the macros listed under `macros`), when flows are built over the merged tree.
 - **Field access** (`x.field`), indexing (`x[0]`), prefix operators (`&x`, `*x`, `-x`, `!x`), casts (`x as T`),
   binary and range expressions, struct and tuple literals, blocks, `if`, `match`, loops, `return`, `break`.
 - **Closures** are arguments, never steps.

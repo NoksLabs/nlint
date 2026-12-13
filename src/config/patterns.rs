@@ -15,6 +15,8 @@
 //!
 //! Sub-rules under `inside`, `has` and `not` take `pattern`, `kind`, `inside`, `has` and `not`;
 //! relations also take `stopBy` (`"neighbor"`, the default, `"end"` or a rule object).
+//! ast-grep's `field` is rejected with an error: nlint's syntax tree has no field names, so a
+//! relation is narrowed with `kind` and a `stopBy` rule instead (see `docs/plugins.md`).
 //! An invalid pattern is reported at its position in the config text.
 
 use std::sync::Arc;
@@ -26,7 +28,7 @@ use crate::pattern::{Pattern, PatternError, PatternRule, Relation, RuleObj, Stop
 use crate::syntax::{Kind, MacroPaths, SyntaxKind};
 
 /// Parses the `patterns` value. `src` is the whole config text, for error positions.
-/// `macros` are the configured `exprArgs` macros, overlaid in patterns as in source files.
+/// `macros` are the configured `macros` (by body shape), overlaid in patterns as in source files.
 pub fn parse(v: &Value, src: &str, macros: &MacroPaths) -> Result<Vec<Arc<PatternRule>>, String> {
     let Value::Array(items) = v else {
         return Err("`patterns`: expected an array".to_string());
@@ -136,7 +138,8 @@ fn rule_obj(
     Ok(rule)
 }
 
-/// A nested rule object; `extra` lists keys the caller handles (`stopBy`, `field`).
+/// A nested rule object; `extra` lists keys the caller handles (`stopBy`, and `field`, which
+/// [`relation`] rejects with a pointer to the alternatives).
 fn sub_rule(
     v: &Value,
     at: &str,
@@ -184,8 +187,9 @@ fn relation(v: &Value, at: &str, src: &str, macros: &MacroPaths) -> Result<Relat
             }
             ("field", _) => {
                 return Err(format!(
-                    "`{here}`: `field` is not supported yet (nlint's syntax tree has no field \
-                     names); use `kind` or a more specific `pattern`"
+                    "`{here}`: `field` is not supported: nlint's syntax tree has no field \
+                     names. Narrow the relation with `kind` and a `stopBy` rule, or write the \
+                     rule in TypeScript"
                 ));
             }
             _ => {}
