@@ -30,3 +30,7 @@ position hover whose go-to-type targets rust-analyzer sorts by path: the crate i
 comes before `core::option::Option` for an `Option<Task>`, and the target must still be the outer type
 (`core::option::Option`), not the first one listed. For `Option<other::Option>` both targets are named
 `Option`, which is ambiguous there, so there is no definition.
+`macro-calls` checks types of calls inside macro arguments, asked by position over a parenthesis of the call's
+argument list and confirmed with a selection range: `v.first()`, `first(v)`, `v.iter().max().copied()` and
+`Some(name.len())` are answered; `name.parse::<u8>().ok()` (a turbofish) and `Option::Some(1u8)` (a
+path-qualified callee) stay unknown, because the call's extent cannot be confirmed.

@@ -1,0 +1,13 @@
+$ nlint check
+src/lib.rs:6:23: warning[unwrap/any-unwrap]: `unwrap()` call
+src/lib.rs:6:23: error[unwrap/option-unwrap]: `unwrap()` on `Option<&u8>`; handle `None` or use `expect`
+src/lib.rs:7:29: warning[unwrap/any-unwrap]: `unwrap()` call
+src/lib.rs:7:29: error[unwrap/option-unwrap]: `unwrap()` on `Option<u8>`; handle `None` or use `expect`
+src/lib.rs:8:40: warning[unwrap/any-unwrap]: `unwrap()` call
+src/lib.rs:8:40: error[unwrap/option-unwrap]: `unwrap()` on `Option<u8>`; handle `None` or use `expect`
+src/lib.rs:9:44: warning[unwrap/any-unwrap]: `unwrap()` call
+src/lib.rs:10:37: warning[unwrap/any-unwrap]: `unwrap()` call
+src/lib.rs:10:37: error[unwrap/option-unwrap]: `unwrap()` on `Option<usize>`; handle `None` or use `expect`
+src/lib.rs:11:38: warning[unwrap/any-unwrap]: `unwrap()` call
+10 problems (4 errors, 6 warnings)
+exit: 1

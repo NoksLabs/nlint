@@ -1,0 +1,5 @@
+{
+  "plugins": ["./plugins/unwrap.ts"],
+  "types": "rust-analyzer",
+  "rules": { "unwrap/option-unwrap": "error", "unwrap/any-unwrap": "warn" }
+}

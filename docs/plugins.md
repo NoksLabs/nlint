@@ -192,8 +192,9 @@ the same shapes, so `json!({ $$$A, "id": $V, $$$B })` and `log::info!(target: $T
   `TokenTree` visitor can see the same brackets twice, and `ctx.ofKind("TokenTree")` lists the second copy
   after the main tree's token trees that follow it in the source. Every other kind is in source order.
 - Type questions about these nodes answer only for a variable, parameter, `const` or `static` (a single name
-  or path, such as `x` in `assert!(x.unwrap() > 0)`); any other expression inside macro arguments, such as
-  `x.unwrap()` itself, is `null` / `"unknown"`. See [Type-aware rules](#type-aware-rules).
+  or path, such as `x` in `assert!(x.unwrap() > 0)`) and for function and method calls whose callee or
+  receiver has no `::` (such as `v.first()` in `assert!(v.first().unwrap() > &0)`); any other expression
+  inside a macro body is `null` / `"unknown"`. See [Type-aware rules](#type-aware-rules).
 
 ## The rule API
 
@@ -455,13 +456,22 @@ alone.
   changed), nlint waits for it again, as at startup. If that reload fails (a broken `Cargo.toml`),
   rust-analyzer keeps answering from the workspace it loaded before, and nlint keeps using it. Pass
   `--require-types` to make a skipped rule or a question that timed out an error (exit 2), for CI.
-- Inside macro arguments (see [Macros](#macros)), rust-analyzer answers only for a variable, parameter,
-  `const` or `static` written as a single name or path: in `assert!(x.unwrap() > 0)` and
-  `println!("{}", x.unwrap())`, `typeOf(x)` is `Option<u8>`, so `option-unwrap` above reports there, but
-  `typeOf` of `x.unwrap()` is `null`. nlint asks about the name's declaration there, because rust-analyzer
-  does not map a question about a range inside macro arguments into the expansion. For a `const` or `static`,
-  the type is printed as its declaration writes it (`std::option::Option<u8>` if spelled that way), so match
-  with `definition` or on the last path segment.
+- Inside macro bodies (see [Macros](#macros)) rust-analyzer does not map a question about a range into the
+  expansion, so nlint asks by position, and answers only two kinds of node:
+  - a variable, parameter, `const` or `static` written as a single name or path: in
+    `assert!(x.unwrap() > 0)`, `typeOf(x)` is `Option<u8>`, so `option-unwrap` above reports there. nlint asks
+    about the name's declaration. For a `const` or `static`, the type is printed as its declaration writes it
+    (`std::option::Option<u8>` if spelled that way), so match with `definition` or on the last path segment;
+  - a function or method call that ends with its argument list and whose callee or receiver has no `::`:
+    `v.first()` in `assert!(v.first().unwrap() > &0)` is `Option<&u8>`, `first(v)` and `Some(name.len())`
+    inside `println!` are answered too. nlint asks about a parenthesis of the argument list and keeps the
+    answer only when rust-analyzer confirms that the call in the expansion covers exactly the node's text
+    and has one type.
+
+  Everything else there is `null`: path-qualified callees (`Option::Some(1)`, `String::from("a")`), calls
+  with a turbofish anywhere in the node (`name.parse::<u8>().ok()`), a call directly followed by `)`, `]` or
+  `?` when no other position works, a call that a macro expands more than once with different types, and
+  every expression that is not a call or a name (`x?`, `.await`, operators, fields, closures, literals).
 - Type-aware rules may run twice per file: a first pass records every type question so that nlint can ask
   rust-analyzer all of them at once, then the real pass answers them. Keep `create` and visitors free of
   side effects.

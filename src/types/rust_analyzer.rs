@@ -20,7 +20,20 @@
 //!   first "go to type" hover action of the same hover (rust-analyzer's `HoverAction::GoToType`,
 //!   whose tooltip is the type's module path and name), with the same range check, so one
 //!   request answers both; it is kept only when the hover's type is that type itself (not a
-//!   tuple, array, slice or closure that contains it). `Definition` and
+//!   tuple, array, slice or closure that contains it).
+//!   Inside macro arguments a ranged hover describes the whole macro call (`hover_ranged` walks
+//!   up from `covering_element` of the unexpanded file, `crates/ide/src/hover.rs:408-456`), so
+//!   when the range differs nlint asks again by position, which rust-analyzer maps into the
+//!   expansion (`hover.rs:242`): for a path, over its last token, read as a binding's
+//!   declaration; for a call that ends with its argument list (no `::` before it), over a
+//!   parenthesis of that list, which hovers as the type of the call (`hover.rs:353-366`). The
+//!   position is chosen with rust-analyzer's token ranks (`hover.rs:167-182`; on a tie the right
+//!   token wins, `crates/ide-db/src/helpers.rs:28-33`), and the call's answer is kept only when
+//!   the hover's range is that parenthesis, the hover names one type, and
+//!   `textDocument/selectionRange` at the same position grows from the argument list straight to
+//!   the node (`extend_tokens_from_range`, `crates/ide/src/extend_selection.rs:118-182`), so the
+//!   call in the expansion covers exactly the node's tokens. Path-qualified callees and turbofish
+//!   fail that check (`::` is two tokens in a token tree) and stay unknown. `Definition` and
 //!   `Implementations` are the standard requests; `Implements` asks
 //!   `rust-analyzer/evaluatePredicate` for `<TypeOf>: <trait path>` at the start of the span,
 //!   with every elided lifetime bound by a `for<...>` binder (`&str` becomes
@@ -39,7 +52,7 @@
 //!   server costs one timeout per run, not one per file.
 //!
 //! Protocol details follow rust-analyzer's `crates/rust-analyzer/src/lsp/ext.rs`,
-//! `handlers/request.rs` (`handle_hover`, `handle_evaluate_predicate`),
+//! `handlers/request.rs` (`handle_hover`, `handle_evaluate_predicate`, `handle_selection_range`),
 //! `lsp/capabilities.rs` (`negotiated_encoding`) and `reload.rs` (`current_status`).
 
 use std::collections::HashMap;
@@ -53,6 +66,7 @@ use super::{Answer, Location, Query, Readiness, TypeBackend};
 use crate::engine::Span;
 use crate::json::Value;
 use crate::lsp::{Connection, Incoming, RecvError, RpcError, code};
+use crate::syntax::SyntaxKind;
 
 /// How many times a request is re-sent after a content-modified or cancelled error.
 const MAX_RETRIES: u32 = 3;
@@ -141,9 +155,36 @@ struct Pending {
     attempts: u32,
     /// The predicate was re-sent without `, Global` and `, RandomState`.
     stripped: bool,
-    /// A type hover re-sent as a position hover over the last token of a path, which
-    /// rust-analyzer maps through macro expansions (a ranged hover it does not).
-    fallback: bool,
+    /// Where a type hover is (see [`Stage`]).
+    stage: Stage,
+}
+
+/// The steps of a `TypeOf` / `TypeDefinition` question. rust-analyzer does not map a ranged
+/// hover inside macro arguments into the expansion (it describes the whole macro call), but it
+/// maps a position hover, so a node inside a macro call is asked again by position.
+enum Stage {
+    /// The ranged hover over the node.
+    Ranged,
+    /// A position hover over the last token of a path (a variable, parameter, `const` or
+    /// `static`).
+    Name,
+    /// A position hover over a parenthesis of a call's argument list.
+    CallHover(CallProbe),
+    /// The selection ranges at the same position, to confirm that the call is the node.
+    CallSelection {
+        probe: CallProbe,
+        ty: String,
+        def: Answer,
+    },
+}
+
+/// Where to ask about a call whose node ends with its argument list: a position where
+/// rust-analyzer's hover picks the `(` or `)` token of that list.
+#[derive(Clone, Copy, Debug)]
+struct CallProbe {
+    offset: u32,
+    open: Span,
+    close: Span,
 }
 
 impl RustAnalyzer {
@@ -750,6 +791,97 @@ impl Server {
         ))
     }
 
+    /// Where to ask about the call at `span` by position, when the node's text is a call that
+    /// ends with its argument list (`f(x)`, `a.b(c)`, `Some(x.len())`).
+    ///
+    /// The text is lexed; its last token must be `)`, and the matching `(` must not be the
+    /// first token (a parenthesised expression or tuple) or follow `!` (a macro call). The
+    /// position is one where rust-analyzer's hover picks that `(` or `)` over its neighbour
+    /// ([`rank`]; on equal rank the right token wins): just after `(`, just before `)`, or
+    /// just after `)`. The ranks only choose where to ask: the answer is kept only when the
+    /// hover's range is the parenthesis (see [`Stage::CallHover`]).
+    fn call_probe(&self, path: &Path, span: Span) -> Option<CallProbe> {
+        let state = self.files.get(path)?;
+        let text = state.text.get(span.start as usize..span.end as usize)?;
+        let lexed = crate::syntax::lexer::lex(text, crate::syntax::Edition::LATEST);
+        if !lexed.errors.is_empty() {
+            return None;
+        }
+        let significant: Vec<usize> = (0..lexed.len())
+            .filter(|&i| !lexed.kind[i].is_trivia())
+            .collect();
+        let &close = significant.last()?;
+        if lexed.kind[close] != SyntaxKind::R_PAREN {
+            return None;
+        }
+        let mut depth = 0u32;
+        let mut open_at = None;
+        for (at, &i) in significant.iter().enumerate().rev() {
+            match lexed.kind[i] {
+                SyntaxKind::R_PAREN => depth += 1,
+                SyntaxKind::L_PAREN => {
+                    depth -= 1;
+                    if depth == 0 {
+                        open_at = Some(at);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let open_at = open_at.filter(|&at| at > 0)?;
+        if lexed.kind[significant[open_at - 1]] == SyntaxKind::BANG {
+            return None;
+        }
+        let open = significant[open_at];
+        let token = |i: usize| {
+            let r = lexed.range(i);
+            Span {
+                start: span.start + r.start as u32,
+                end: span.start + r.end as u32,
+            }
+        };
+        let (open_span, close_span) = (token(open), token(close));
+        // The tokens next to the parentheses, trivia included (`open + 1` exists: `)` follows).
+        let after_open = lexed.kind[open + 1];
+        let before_close = lexed.kind[close - 1];
+        let offset = if open + 1 == close || rank(after_open) < 2 {
+            open_span.end
+        } else if rank(before_close) <= 2 {
+            close_span.start
+        } else {
+            let next = state.text[span.end as usize..].chars().next();
+            let free = next.is_none_or(|c| {
+                c.is_whitespace()
+                    || !(c.is_alphanumeric() || matches!(c, '_' | '\'' | '(' | ')' | '[' | ']'))
+                        && !matches!(c, '?' | '*' | '-' | '!' | '|')
+            });
+            if !free {
+                return None;
+            }
+            span.end
+        };
+        Some(CallProbe {
+            offset,
+            open: open_span,
+            close: close_span,
+        })
+    }
+
+    /// The spans of a `textDocument/selectionRange` answer for one position, innermost first.
+    fn selection_chain(&mut self, path: &Path, v: &Value) -> Vec<Span> {
+        let mut out = Vec::new();
+        let mut next = v.as_array().and_then(|a| a.first());
+        while let Some(range) = next {
+            match range.get("range").and_then(|r| self.span_of(path, r)) {
+                Some(span) => out.push(span),
+                None => break,
+            }
+            next = range.get("parent");
+        }
+        out
+    }
+
     /// Builds the request for `key` (the predicate text is added by the caller).
     fn request_for(&self, path: &Path, key: CacheKey) -> Pending {
         let state = &self.files[path];
@@ -798,7 +930,7 @@ impl Server {
             params,
             attempts: 0,
             stripped: false,
-            fallback: false,
+            stage: Stage::Ranged,
         }
     }
 
@@ -915,51 +1047,104 @@ impl Server {
                 // is not an expression describes the enclosing one; only an answer about exactly
                 // the requested range is about this node.
                 Query::TypeOf(s) | Query::TypeDefinition(s) => {
+                    let s = *s;
                     let (path, hash) = (p.key.0.clone(), p.key.1);
-                    let range = v.get("range").and_then(|r| self.span_of(&path, r));
-                    let last = self.last_token(&path, *s);
-                    let (ty, def) = if p.fallback {
-                        // A position hover over the last token: a variable, parameter, const
-                        // or static, read from its declaration.
-                        let text = last
-                            .filter(|&(span, _)| range == Some(span))
-                            .and_then(|(_, name)| binding_type(&v, &name));
-                        let def = text
-                            .as_deref()
-                            .and_then(|t| self.type_definition(&v, t, true));
-                        (
-                            text.map_or(Answer::Unknown, Answer::Type),
-                            def.unwrap_or(Answer::Unknown),
-                        )
-                    } else if range != Some(*s)
-                        && let Some((token, _)) = last
-                    {
-                        // rust-analyzer does not map a ranged hover inside macro arguments
-                        // into the expansion; it describes the whole macro call. A position
-                        // hover is mapped, so ask again over the last token of the path.
-                        let pos = self.position(&path, token.start);
-                        if let Value::Object(members) = &mut p.params {
-                            members.retain(|(k, _)| k != "position");
-                            members.push(("position".to_string(), pos));
+                    // A selection-range result is an array without a `range`: dispatch on the
+                    // stage first.
+                    let (ty, def) = match std::mem::replace(&mut p.stage, Stage::Ranged) {
+                        Stage::Ranged => {
+                            let range = v.get("range").and_then(|r| self.span_of(&path, r));
+                            if range == Some(s) {
+                                let text = hover_type(&v);
+                                let def = text
+                                    .as_deref()
+                                    .and_then(|t| self.type_definition(&v, t, false));
+                                (
+                                    text.map_or(Answer::Unknown, Answer::Type),
+                                    def.unwrap_or(Answer::Unknown),
+                                )
+                            } else if let Some((token, _)) = self.last_token(&path, s) {
+                                // Inside macro arguments: ask again over the last token of
+                                // the path, by position.
+                                let pos = self.position(&path, token.start);
+                                set_member(&mut p.params, "position", pos);
+                                p.stage = Stage::Name;
+                                self.send(p, pending);
+                                return;
+                            } else if let Some(probe) = self.call_probe(&path, s) {
+                                // Inside macro arguments: a call is asked by position over a
+                                // parenthesis of its argument list.
+                                let pos = self.position(&path, probe.offset);
+                                set_member(&mut p.params, "position", pos);
+                                p.stage = Stage::CallHover(probe);
+                                self.send(p, pending);
+                                return;
+                            } else {
+                                (Answer::Unknown, Answer::Unknown)
+                            }
                         }
-                        p.fallback = true;
-                        self.send(p, pending);
-                        return;
-                    } else if range == Some(*s) {
-                        let text = hover_type(&v);
-                        let def = text
-                            .as_deref()
-                            .and_then(|t| self.type_definition(&v, t, false));
-                        (
-                            text.map_or(Answer::Unknown, Answer::Type),
-                            def.unwrap_or(Answer::Unknown),
-                        )
-                    } else {
-                        (Answer::Unknown, Answer::Unknown)
+                        Stage::Name => {
+                            // A position hover over the last token: a variable, parameter,
+                            // const or static, read from its declaration.
+                            let range = v.get("range").and_then(|r| self.span_of(&path, r));
+                            let text = self
+                                .last_token(&path, s)
+                                .filter(|&(span, _)| range == Some(span))
+                                .and_then(|(_, name)| binding_type(&v, &name));
+                            let def = text
+                                .as_deref()
+                                .and_then(|t| self.type_definition(&v, t, true));
+                            (
+                                text.map_or(Answer::Unknown, Answer::Type),
+                                def.unwrap_or(Answer::Unknown),
+                            )
+                        }
+                        Stage::CallHover(probe) => {
+                            // The hover must be about the parenthesis (the type of the call
+                            // whose argument list it is) and name one type.
+                            let range = v.get("range").and_then(|r| self.span_of(&path, r));
+                            let ty = (range == Some(probe.open) || range == Some(probe.close))
+                                .then(|| single_type(&v))
+                                .flatten();
+                            match ty {
+                                None => (Answer::Unknown, Answer::Unknown),
+                                Some(ty) => {
+                                    let def = self
+                                        .type_definition(&v, &ty, true)
+                                        .unwrap_or(Answer::Unknown);
+                                    let pos = self.position(&path, probe.offset);
+                                    let doc =
+                                        Value::object([("uri", Value::from(path_to_uri(&path)))]);
+                                    p.method = "textDocument/selectionRange";
+                                    p.params = Value::object([
+                                        ("textDocument", doc),
+                                        ("positions", Value::Array(vec![pos])),
+                                    ]);
+                                    p.stage = Stage::CallSelection { probe, ty, def };
+                                    self.send(p, pending);
+                                    return;
+                                }
+                            }
+                        }
+                        Stage::CallSelection { probe, ty, def } => {
+                            // The selection grows from the argument list straight to the
+                            // node: the call in the expansion covers exactly the node's
+                            // tokens.
+                            let args = Span {
+                                start: probe.open.start,
+                                end: probe.close.end,
+                            };
+                            let chain = self.selection_chain(&path, &v);
+                            if chain.windows(2).any(|w| w[0] == args && w[1] == s) {
+                                (Answer::Type(ty), def)
+                            } else {
+                                (Answer::Unknown, Answer::Unknown)
+                            }
+                        }
                     };
                     let (this, other) = match &p.key.2 {
-                        Query::TypeOf(_) => (ty, (Query::TypeDefinition(*s), def)),
-                        _ => (def, (Query::TypeOf(*s), ty)),
+                        Query::TypeOf(_) => (ty, (Query::TypeDefinition(s), def)),
+                        _ => (def, (Query::TypeOf(s), ty)),
                     };
                     self.cache.entry((path, hash, other.0)).or_insert(other.1);
                     this
@@ -1087,6 +1272,52 @@ impl Server {
         }
         self.conn.close(Duration::from_secs(2));
     }
+}
+
+/// Replaces (or adds) member `key` of the object `params`.
+fn set_member(params: &mut Value, key: &str, value: Value) {
+    if let Value::Object(members) = params {
+        members.retain(|(k, _)| k != key);
+        members.push((key.to_string(), value));
+    }
+}
+
+/// The priority of a token in rust-analyzer's pick for a position hover
+/// (`hover_offset`, `crates/ide/src/hover.rs:167-182`), for the kinds of nlint's lexer.
+/// Contextual keywords count as identifiers: rust-analyzer's tree has them as `IDENT` tokens
+/// inside a token tree.
+fn rank(kind: SyntaxKind) -> u8 {
+    use SyntaxKind::*;
+    match kind {
+        IDENT | INT_NUMBER | LIFETIME_IDENT | SELF_KW | SUPER_KW | CRATE_KW | SELF_TYPE_KW
+        | UNDERSCORE => 4,
+        L_BRACK | R_BRACK | QUESTION | STAR | MINUS | BANG | PIPE => 3,
+        k if k.is_strict_keyword(crate::syntax::Edition::LATEST) => 2,
+        L_PAREN | R_PAREN => 2,
+        k if k.is_keyword(crate::syntax::Edition::LATEST) => 4,
+        k if k.is_trivia() => 0,
+        _ => 1,
+    }
+}
+
+/// The type of a position hover over a call's parenthesis (`render::type_info`,
+/// `crates/ide/src/hover/render.rs:976-1033`), when it names exactly one type: the non-empty
+/// lines without `Coerced to:` and `Implements notable traits:` must be one, with an optional
+/// `Type:` prefix. Several expansions of the call give several types (joined,
+/// `crates/ide/src/hover.rs:395-405`) and no answer.
+fn single_type(v: &Value) -> Option<String> {
+    let text = hover_text(v)?;
+    let mut lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .filter(|l| !l.starts_with("Coerced to:") && !l.starts_with("Implements notable traits:"));
+    let line = lines.next()?;
+    if lines.next().is_some() {
+        return None;
+    }
+    let ty = line.strip_prefix("Type:").map_or(line, str::trim);
+    (!ty.is_empty()).then(|| ty.to_string())
 }
 
 /// The predicate without the default allocator and hasher arguments (`Vec<u8, Global>` ->
