@@ -57,6 +57,12 @@ pub struct Pattern {
     meta_overlay: Vec<Option<Meta>>,
     /// Metavariable of each pattern token.
     meta_tok: Vec<Option<Meta>>,
+    /// [`Doc::children`] of each pattern node, by origin and id, computed once.
+    kids_main: Vec<Vec<El>>,
+    kids_overlay: Vec<Vec<El>>,
+    /// Whether those children include an attribute.
+    attr_main: Vec<bool>,
+    attr_overlay: Vec<bool>,
 }
 
 /// A pattern that failed to compile: `offset` is a byte offset into the pattern text.
@@ -138,6 +144,30 @@ impl Pattern {
             id: *root,
         };
         let links = matcher::Links::new(&parse);
+        let doc = Doc::with_links(&parse, &links);
+        let kids = |origin: Origin, n: usize| -> Vec<Vec<El>> {
+            (0..n as u32)
+                .map(|id| {
+                    doc.children(NodeRef {
+                        origin,
+                        id: NodeId(id),
+                    })
+                })
+                .collect()
+        };
+        let kids_main = kids(Origin::Main, tree.node_count());
+        let kids_overlay = kids(Origin::Overlay, o.node_kind.len());
+        let has_attr = |kids: &[Vec<El>]| -> Vec<bool> {
+            kids.iter()
+                .map(|k| {
+                    k.iter()
+                        .any(|e| matches!(e, El::Node(n) if doc.kind(*n) == SyntaxKind::ATTR))
+                })
+                .collect()
+        };
+        let attr_main = has_attr(&kids_main);
+        let attr_overlay = has_attr(&kids_overlay);
+        drop(doc);
         Ok(Pattern {
             text: text.to_string(),
             entry,
@@ -147,6 +177,10 @@ impl Pattern {
             meta_main,
             meta_overlay,
             meta_tok,
+            kids_main,
+            kids_overlay,
+            attr_main,
+            attr_overlay,
         })
     }
 
@@ -170,6 +204,22 @@ impl Pattern {
                 id,
             }) => self.meta_overlay[id.0 as usize].as_ref(),
             El::Tok(t) => self.meta_tok[t as usize].as_ref(),
+        }
+    }
+
+    /// The structural children of a pattern node ([`Doc::children`]).
+    fn children(&self, n: NodeRef) -> &[El] {
+        match n.origin {
+            Origin::Main => &self.kids_main[n.id.0 as usize],
+            Origin::Overlay => &self.kids_overlay[n.id.0 as usize],
+        }
+    }
+
+    /// Whether a pattern node has an attribute among its children.
+    fn has_attr(&self, n: NodeRef) -> bool {
+        match n.origin {
+            Origin::Main => self.attr_main[n.id.0 as usize],
+            Origin::Overlay => self.attr_overlay[n.id.0 as usize],
         }
     }
 
@@ -220,9 +270,14 @@ fn parse_meta(text: &str) -> Result<Meta, String> {
 
 /// Runs a pattern rule over a parsed file and returns its diagnostics.
 pub fn lint(rule: &PatternRule, parse: &Parse, index: &NodeIndex) -> Vec<Diagnostic> {
-    let doc = Doc::new(parse);
+    lint_with(&Doc::new(parse), rule, index)
+}
+
+/// [`lint`] over a [`Doc`] shared by the pattern rules of a file, so that what it builds on
+/// first use is built once per file.
+pub fn lint_with(doc: &Doc<'_>, rule: &PatternRule, index: &NodeIndex) -> Vec<Diagnostic> {
     rule.rule
-        .find_all(&doc, index)
+        .find_all(doc, index)
         .into_iter()
         .map(|m| {
             let range = doc.significant_range(m.node);
@@ -232,7 +287,7 @@ pub fn lint(rule: &PatternRule, parse: &Parse, index: &NodeIndex) -> Vec<Diagnos
                     start: range.start as u32,
                     end: range.end as u32,
                 },
-                message: interpolate(&rule.message, &m, &doc),
+                message: interpolate(&rule.message, &m, doc),
                 labels: Vec::new(),
                 fix: None,
                 suggestions: Vec::new(),

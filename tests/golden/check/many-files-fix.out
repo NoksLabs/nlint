@@ -1,0 +1,63 @@
+$ nlint fix
+fixed 12 problems
+exit: 0
+=== src/a/g00.rs after fix
+fn g() {
+    let y = 1;
+    let _ = y;
+}
+=== src/a/g08.rs after fix
+fn g() {
+    let y = 1;
+    let _ = y;
+}
+=== src/b/g01.rs after fix
+fn g() {
+    let y = 1;
+    let _ = y;
+}
+=== src/b/g09.rs after fix
+fn g() {
+    let y = 1;
+    let _ = y;
+}
+=== src/b/inner/g02.rs after fix
+fn g() {
+    let y = 1;
+    let _ = y;
+}
+=== src/b/inner/g10.rs after fix
+fn g() {
+    let y = 1;
+    let _ = y;
+}
+=== src/c/deep/er/g04.rs after fix
+fn g() {
+    let y = 1;
+    let _ = y;
+}
+=== src/c/g03.rs after fix
+fn g() {
+    let y = 1;
+    let _ = y;
+}
+=== src/c/g11.rs after fix
+fn g() {
+    let y = 1;
+    let _ = y;
+}
+=== src/d/g05.rs after fix
+fn g() {
+    let y = 1;
+    let _ = y;
+}
+=== src/e/x/g06.rs after fix
+fn g() {
+    let y = 1;
+    let _ = y;
+}
+=== src/e/y/g07.rs after fix
+fn g() {
+    let y = 1;
+    let _ = y;
+}

@@ -21,6 +21,7 @@ t:
     ./target/debug/nlint dev config --golden tests/golden/config
     ./target/debug/nlint dev directives --golden tests/golden/directives
     ./target/debug/nlint dev check --golden tests/golden/check
+    NLINT_THREADS=1 ./target/debug/nlint dev check --golden tests/golden/check
     ./target/debug/nlint dev pattern --golden tests/golden/pattern
     ./target/debug/nlint dev flow --golden tests/golden/flow
     ./target/debug/nlint dev check --golden tests/golden/flow/check

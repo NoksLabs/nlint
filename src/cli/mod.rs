@@ -26,7 +26,7 @@ Options:
 /// Stack size of the thread that runs every command. The parser and the tree walks recurse
 /// with the nesting depth of the input (bounded by the grammar's depth limit); a fixed stack
 /// makes that limit safe on every platform (Windows gives the main thread only 1 MB).
-const STACK_SIZE: usize = 64 * 1024 * 1024;
+pub(crate) const STACK_SIZE: usize = 64 * 1024 * 1024;
 
 /// Runs the CLI with `args` (without the program name) and returns the exit code.
 pub fn run(args: impl IntoIterator<Item = String>) -> u8 {

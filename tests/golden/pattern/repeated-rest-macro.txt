@@ -1,0 +1,11 @@
+$F($A, $$$MID, $A)
+---
+fn main() {
+    f(x, 1, 2, x);
+    f(x, x);
+    f(x, 1, y);
+    println!("{}", g(a.b, 3, a.b));
+    assert!(h(k, 1, 2, 3, k));
+    assert_eq!(m(a . b /* same tokens */, c, a.b), 1);
+    vec![n(p, q, r)];
+}

@@ -1,0 +1,22 @@
+pattern `$F($A, $$$MID, $A)`: expression, CALL_EXPR
+2:5-2:18 main CALL_EXPR `f(x, 1, 2, x)`
+  $F = `f`
+  $A = `x`
+  $MID = `1, 2`
+3:5-3:12 main CALL_EXPR `f(x, x)`
+  $F = `f`
+  $A = `x`
+  $MID = ``
+5:20-5:34 overlay println! CALL_EXPR `g(a.b, 3, a.b)`
+  $F = `g`
+  $A = `a.b`
+  $MID = `3`
+6:13-6:29 overlay assert! CALL_EXPR `h(k, 1, 2, 3, k)`
+  $F = `h`
+  $A = `k`
+  $MID = `1, 2, 3`
+7:16-7:50 overlay assert_eq! CALL_EXPR `m(a . b /* same tokens */, c, a.b)`
+  $F = `m`
+  $A = `a . b`
+  $MID = `c`
+5 matches

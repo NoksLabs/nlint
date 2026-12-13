@@ -67,6 +67,7 @@ jobs:
           cargo run --locked --quiet -- dev config --golden tests/golden/config
           cargo run --locked --quiet -- dev directives --golden tests/golden/directives
           cargo run --locked --quiet -- dev check --golden tests/golden/check
+          NLINT_THREADS=1 cargo run --locked --quiet -- dev check --golden tests/golden/check
       - name: Golden tests (syntax)
         run: cargo run --locked --quiet -- dev parse --golden tests/golden/syntax
       - name: Golden tests (pattern)

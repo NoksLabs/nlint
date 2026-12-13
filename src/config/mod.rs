@@ -24,9 +24,10 @@
 pub mod glob;
 pub mod patterns;
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use crate::engine::directives::{builtin, deprecated_message, unknown_message};
 use crate::engine::rules::{DEPRECATED_RULE, UNKNOWN_RULE};
@@ -70,6 +71,40 @@ pub struct Config {
     pub patterns: Vec<Arc<PatternRule>>,
     /// `macros.exprArgs`: macros overlaid on top of the std list.
     pub macros: Arc<MacroPaths>,
+    /// [`Config::settings_for`] by which overrides and pattern `files` match, shared by the
+    /// threads of a run.
+    settings_cache: Arc<Mutex<HashMap<Vec<u64>, Settings>>>,
+    /// The distinct `files` lists of the pattern rules, so that rules sharing one are matched
+    /// once per file.
+    pattern_groups: Arc<OnceLock<FilesGroups>>,
+}
+
+/// The pattern rules grouped by their `files` list.
+#[derive(Debug, Default)]
+struct FilesGroups {
+    /// One pattern rule (by index) for each distinct non-empty `files` list.
+    lists: Vec<usize>,
+    /// The group of each pattern rule; `None` when its `files` is empty (it runs everywhere).
+    of_pattern: Vec<Option<usize>>,
+}
+
+impl FilesGroups {
+    fn of(patterns: &[Arc<PatternRule>]) -> FilesGroups {
+        // Keyed by the glob texts: a glob is compiled from its text alone.
+        let mut by_files: HashMap<Vec<&str>, usize> = HashMap::new();
+        let mut groups = FilesGroups::default();
+        for (i, p) in patterns.iter().enumerate() {
+            let group = (!p.files.is_empty()).then(|| {
+                let key = p.files.iter().map(|g| g.source.as_str()).collect();
+                *by_files.entry(key).or_insert_with(|| {
+                    groups.lists.push(i);
+                    groups.lists.len() - 1
+                })
+            });
+            groups.of_pattern.push(group);
+        }
+        groups
+    }
 }
 
 /// Reads and parses a config file. Errors are prefixed with the path.
@@ -212,40 +247,75 @@ fn rule_settings(v: &Value, at: &str) -> Result<Vec<RuleSetting>, String> {
 
 impl Config {
     /// Settings for the file at `rel` (relative to the config directory, `/`-separated).
+    ///
+    /// The settings depend only on which overrides match `rel` and which pattern rules'
+    /// `files` exclude it, so files that agree on both share one `Settings`, built the first
+    /// time and cached in the config. This relies on a config not changing after [`parse`],
+    /// which is the only place that sets its fields.
     pub fn settings_for(&self, rel: &str) -> Settings {
-        let mut settings = Settings {
-            macros: Arc::clone(&self.macros),
-            ..Settings::default()
-        };
+        let groups = self
+            .pattern_groups
+            .get_or_init(|| FilesGroups::of(&self.patterns));
+        let n = self.overrides.len() + groups.lists.len();
+        let mut key = vec![0u64; n.div_ceil(64)];
+        let mut set = |i: usize| key[i / 64] |= 1 << (i % 64);
+        for (i, o) in self.overrides.iter().enumerate() {
+            if o.files.iter().any(|g| g.matches(rel, false)) {
+                set(i);
+            }
+        }
+        // Bit set: the pattern rules of that `files` list do not run on `rel`.
+        let first = self.overrides.len();
+        for (i, &p) in groups.lists.iter().enumerate() {
+            if !self.patterns[p].files.iter().any(|g| g.matches(rel, false)) {
+                set(first + i);
+            }
+        }
+        let mut cache = self
+            .settings_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(s) = cache.get(&key) {
+            return s.clone();
+        }
+        let has = |i: usize| key[i / 64] & (1 << (i % 64)) != 0;
+        let mut severities = HashMap::new();
+        let mut options = HashMap::new();
         // As in ESLint, a setting without options keeps the options set before it.
         let mut apply = |rules: &[RuleSetting]| {
             for r in rules {
-                settings.severities.insert(r.name.clone(), r.severity);
+                severities.insert(r.name.clone(), r.severity);
                 if let Some(o) = &r.options {
-                    settings.options.insert(r.name.clone(), o.clone());
+                    options.insert(r.name.clone(), o.clone());
                 }
             }
         };
         apply(&self.rules);
-        for o in &self.overrides {
-            if o.files.iter().any(|g| g.matches(rel, false)) {
+        for (i, o) in self.overrides.iter().enumerate() {
+            if has(i) {
                 apply(&o.rules);
             }
         }
         // A pattern rule's `files` limits where it runs, whatever the settings say.
-        for p in &self.patterns {
-            if !p.files.is_empty() && !p.files.iter().any(|g| g.matches(rel, false)) {
-                settings.severities.insert(p.id.clone(), Severity::Off);
+        for (p, group) in self.patterns.iter().zip(&groups.of_pattern) {
+            if group.is_some_and(|g| has(first + g)) {
+                severities.insert(p.id.clone(), Severity::Off);
             }
         }
+        let settings = Settings::new(severities, options, Arc::clone(&self.macros));
+        cache.insert(key, settings.clone());
         settings
     }
 
     /// Whether the walk skips `rel`. [`DEFAULT_IGNORE`] applies to directories only.
     pub fn is_ignored(&self, rel: &str, is_dir: bool) -> bool {
-        DEFAULT_IGNORE
-            .iter()
-            .any(|p| Glob::new(p).is_ok_and(|g| g.matches(rel, is_dir)))
+        static DEFAULTS: LazyLock<Vec<Glob>> = LazyLock::new(|| {
+            DEFAULT_IGNORE
+                .iter()
+                .filter_map(|p| Glob::new(p).ok())
+                .collect()
+        });
+        DEFAULTS.iter().any(|g| g.matches(rel, is_dir))
             || self.ignore.iter().any(|g| g.matches(rel, is_dir))
     }
 
