@@ -12,12 +12,6 @@ conventions: framework idioms and team rules that clippy cannot know.
 nlint --version || curl --proto '=https' --tlsv1.2 -fsSL https://github.com/NoksLabs/nlint/releases/latest/download/install.sh | sh
 ```
 
-While the repository is private, download the installer with the GitHub CLI instead:
-
-```sh
-gh release download --repo NoksLabs/nlint --pattern install.sh --output - | sh
-```
-
 It installs to `~/.local/bin`. If that is not on `PATH`, the installer prints the line to add; use the full
 path `~/.local/bin/nlint` meanwhile. **Check:** `nlint --version` prints a version.
 

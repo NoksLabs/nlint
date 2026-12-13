@@ -68,19 +68,11 @@ settings:
 |---|---|
 | `NLINT_INSTALL_DIR` | Install directory. Default: `$XDG_BIN_HOME`, else `~/.local/bin`; on Windows `%LOCALAPPDATA%\nlint\bin`. |
 | `NLINT_DOWNLOAD_BASE` | Base URL of a directory that holds the release files (a mirror). Must be `https`, or `http` when the host is exactly `127.0.0.1`, `localhost` or `[::1]` (with an optional port). |
-| `GH_TOKEN` | GitHub token for a private repository, used when `gh` is not installed or not logged in. |
+| `GH_TOKEN` | GitHub token for a private fork or mirror, used when `gh` is not installed or not logged in. |
 | `NLINT_NO_MODIFY_PATH` | Windows only: set to `1` to leave the user `PATH` alone. |
 
 `install.sh` never edits shell startup files. If the install directory is not on `PATH`, it prints the line to
 add. `install.ps1` adds the directory to the user `PATH`.
-
-While the repository is private, the installers download with `gh release download` when the
-[GitHub CLI](https://cli.github.com) is logged in, or through the GitHub API with `GH_TOKEN`. In that case, get
-the script itself with `gh` too:
-
-```sh
-gh release download --repo NoksLabs/nlint --pattern install.sh --output - | sh
-```
 
 To update an installed binary in place:
 
