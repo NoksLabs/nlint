@@ -30,7 +30,7 @@ t:
     NLINT_RUST_ANALYZER=/nonexistent ./target/debug/nlint dev types tests/golden/types/unavailable.rs 37 38 --implements ::core::clone::Clone --locations | diff -u tests/golden/types/unavailable.out -
     sh tests/golden/install/install-sh.sh target/debug/nlint
 
-# Bump the version, check, commit, tag and push: just release init|minor|major
+# Bump the version, check, commit, tag and push: just release init|patch|minor|major
 release kind:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -40,9 +40,10 @@ release kind:
         init)
             [ "$current" = "0.0.0" ] || { echo "release init: version is $current, not 0.0.0" >&2; exit 1; }
             next=0.1.0 ;;
+        patch) next="$major.$minor.$((patch + 1))" ;;
         minor) next="$major.$((minor + 1)).0" ;;
         major) next="$((major + 1)).0.0" ;;
-        *) echo "usage: just release init|minor|major" >&2; exit 1 ;;
+        *) echo "usage: just release init|patch|minor|major" >&2; exit 1 ;;
     esac
     [ "$(git branch --show-current)" = main ] || { echo "release: not on main" >&2; exit 1; }
     [ -z "$(git status --porcelain)" ] || { echo "release: the working tree is not clean" >&2; exit 1; }
