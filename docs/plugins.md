@@ -156,7 +156,8 @@ source spans, so reports inside `assert!(x.unwrap() > 0)` land on `x.unwrap()`. 
 - Arguments that do not parse as an argument list get no second parse: `log::info!(target: "db", "...")`,
   or tracing's `?x` and `%x` field sigils.
 - Inside a second parse, a nested macro call has its own `TokenTree` node as well as the main tree's, so a
-  `TokenTree` visitor can see the same brackets twice.
+  `TokenTree` visitor can see the same brackets twice, and `ctx.ofKind("TokenTree")` lists the second copy
+  after the main tree's token trees that follow it in the source. Every other kind is in source order.
 
 ## The rule API
 
@@ -196,7 +197,7 @@ defineRule({
 | `ctx.parent(node)`, `ctx.children(node)` | Walk the tree. |
 | `ctx.ancestors(node)` | Parent, grandparent, ... up to the `SourceFile`. |
 | `ctx.closest(node, kind)` | `node` itself or its nearest ancestor of `kind`, or `null`. |
-| `ctx.ofKind(kind)` | Every node of a kind in the file, in source order. |
+| `ctx.ofKind(kind)` | Every node of a kind in the file, in tree order: source order, except for `TokenTree` (see [Macros](#macros)). |
 | `ctx.call(node)` | `{ receiver, callee, name, args }` of a `MethodCallExpr` or `CallExpr`, else `null` (below). |
 | `ctx.tokens(node)` | The node's tokens from `fullStart`, whitespace and comments included (below). |
 | `ctx.comments(node)` | The comments right before the node (below). |
@@ -506,27 +507,26 @@ a `LetStmt`. Find the path to put in the options with `ctx.types.definition` in 
 
 ## Suppression comments
 
-`// nlint-disable-next-line <rule>` applies to the next line of the file, literally, as in ESLint: put it
-directly above the line where the report starts. A report on a node starts at the node's `start` (see
-[Spans of items](#spans-of-items)), so for a report on a whole item that is its first attribute, or its first
-keyword when it has none. The item's doc comments may come before the directive:
+`// nlint-disable-next-line <rule>` applies to the next line of the file, as in ESLint, with one difference:
+lines that hold only attributes or only comments are skipped, so it reaches the first line with code. Put it
+anywhere in the attributes and comments above an item; both placements below suppress a report on the whole
+item (which starts at its first attribute, see [Spans of items](#spans-of-items)) and a report inside it on the
+`fn` line:
 
 ```rust
-/// Reads the key.
-// nlint-disable-next-line local/item-rule -- reported on the `#[inline]` line
+// nlint-disable-next-line local/item-rule, local/no-expect -- startup only
 #[inline]
+fn key() -> String { std::env::var("KEY").expect("KEY") }
+
+#[inline]
+// nlint-disable-next-line local/item-rule, local/no-expect -- startup only
 fn key() -> String { std::env::var("KEY").expect("KEY") }
 ```
 
-A report inside the item is on its own line. There, an attribute or a second comment line between the
-directive and that line means the directive suppresses nothing; it is reported as `unused-directive`, and
-`nlint fix` removes it:
-
-```rust
-#[inline]
-// nlint-disable-next-line local/no-expect -- startup only
-fn key() -> String { std::env::var("KEY").expect("KEY") }
-```
+A report that starts on an attribute or comment line and reaches the next line with code counts for all of
+those lines, so a report on the whole item is covered by a directive below its attribute. A report on the
+attribute alone is not: put the directive above the attribute. A blank line is not skipped: a directive
+followed by a blank line suppresses nothing, is reported as `unused-directive`, and `nlint fix` removes it.
 
 A directive that names a rule which did not run on the file is never reported unused or removed, because
 nothing is known about what it suppresses: a type-aware rule without types (or in the later passes of

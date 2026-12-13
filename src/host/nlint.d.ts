@@ -177,7 +177,10 @@ declare module "nlint" {
     ancestors(node: SyntaxNode): SyntaxNode[];
     /** `node` itself or its nearest ancestor of `kind`, or null. */
     closest(node: SyntaxNode, kind: NodeKind): SyntaxNode | null;
-    /** All nodes of a kind, in source order. */
+    /**
+     * All nodes of a kind, in tree order: source order, except that a `TokenTree` inside macro
+     * arguments can be listed twice, the second time after nodes that follow it in the source.
+     */
     ofKind(kind: NodeKind): SyntaxNode[];
     /** The node's tokens in order, whitespace and comments included. */
     tokens(node: SyntaxNode): Token[];

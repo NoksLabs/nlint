@@ -4,7 +4,8 @@
 //! kinds it declares (`NodeIndex::of_kind`, skipping rules whose kinds are absent, as oxc does),
 //! then applies directives and adds the built-in reports. Node rules walk the main tree with the
 //! macro overlay spliced in ([`crate::syntax::Overlay::merged`]), so they see inside
-//! `assert!`, `println!`, `vec!` and the configured macros. [`lint_and_fix`] repeats that with
+//! `assert!`, `println!`, `vec!` and the configured macros. The merged tree is built only when it
+//! can change a result (see `needs_merge`). [`lint_and_fix`] repeats that with
 //! the fixer for up to [`fixer::MAX_PASSES`] passes, and drops a pass whose fixes add syntax
 //! errors.
 
@@ -127,6 +128,16 @@ impl LineIndex {
         LineIndex { starts }
     }
 
+    /// Number of lines (a final line without a newline counts; an empty text has one line).
+    pub fn line_count(&self) -> u32 {
+        self.starts.len() as u32
+    }
+
+    /// Byte offset where 0-based `line` starts.
+    pub fn start(&self, line: u32) -> u32 {
+        self.starts[line as usize]
+    }
+
     /// 0-based line of `offset`.
     pub fn line(&self, offset: u32) -> u32 {
         (self.starts.partition_point(|&s| s <= offset) - 1) as u32
@@ -204,12 +215,23 @@ pub fn lint_tree(
     extra: impl FnOnce(&syntax_api::Tree, &syntax_api::NodeIndex) -> Extra,
 ) -> Vec<Reported> {
     let tree = &parse.tree;
-    let (source, index) = (tree.source.as_str(), syntax_api::index(tree));
-    let merged = parse.overlay.merged(tree);
+    let enabled = |rule: &Rule| settings.severity(registry, &rule.meta.name) != Severity::Off;
+    let patterns = registry
+        .rules
+        .iter()
+        .any(|r| matches!(r.check, rules::Check::Pattern(_)) && enabled(r));
+    let merged = if needs_merge(parse, registry, &enabled) {
+        parse.overlay.merged(tree)
+    } else {
+        None
+    };
     let merged_index = merged.as_ref().map(syntax_api::index);
-    let (all, all_index) = match (&merged, &merged_index) {
-        (Some(t), Some(i)) => (t, i),
-        _ => (tree, &index),
+    // The main tree's index serves the pattern rules, and the node rules when nothing was merged.
+    let index = (patterns || merged.is_none()).then(|| syntax_api::index(tree));
+    let (all, all_index) = match (&merged, &merged_index, &index) {
+        (Some(t), Some(i), _) => (t, i),
+        (_, _, Some(i)) => (tree, i),
+        _ => unreachable!("the main index is built when nothing was merged"),
     };
     let mut raw = Vec::new();
     for rule in &registry.rules {
@@ -217,8 +239,10 @@ pub fn lint_tree(
             rules::Check::Node(check) => check,
             rules::Check::Pattern(i) => {
                 let severity = settings.severity(registry, &rule.meta.name);
-                if severity != Severity::Off {
-                    let found = crate::pattern::lint(&registry.patterns[i as usize], parse, &index);
+                if severity != Severity::Off
+                    && let Some(index) = &index
+                {
+                    let found = crate::pattern::lint(&registry.patterns[i as usize], parse, index);
                     raw.extend(found.into_iter().map(|d| (d, severity)));
                 }
                 continue;
@@ -266,8 +290,52 @@ pub fn lint_tree(
     }
     let extra = extra(all, all_index);
     raw.extend(extra.diagnostics);
-    let comments = comment_spans(tree);
-    finish(source, &comments, raw, &extra.not_run, registry, settings)
+    finish(tree, raw, &extra.not_run, registry, settings)
+}
+
+/// Whether splicing the macro overlay into the main tree can change a result: an enabled plugin
+/// rule (plugins walk the merged tree and query it), an enabled node rule that walks the whole
+/// file (it needs flows, or visits `SOURCE_FILE`), or an enabled node rule that visits a node
+/// kind present in the overlay. Otherwise every visited node is a main-tree node, and the extra
+/// overlay child of a `MACRO_CALL` changes neither its span nor its other children.
+fn needs_merge(
+    parse: &syntax_api::Parse,
+    registry: &Registry,
+    enabled: &dyn Fn(&Rule) -> bool,
+) -> bool {
+    let overlay = &parse.overlay;
+    if overlay.macros.is_empty() {
+        return false;
+    }
+    let mut present: Vec<u64> = Vec::new();
+    for &k in &overlay.node_kind {
+        let k = usize::from(k);
+        if present.len() <= k / 64 {
+            present.resize(k / 64 + 1, 0);
+        }
+        present[k / 64] |= 1 << (k % 64);
+    }
+    let in_overlay = |k: Kind| {
+        let k = usize::from(k.0);
+        present
+            .get(k / 64)
+            .is_some_and(|w| w & (1 << (k % 64)) != 0)
+    };
+    registry.rules.iter().any(|rule| {
+        let walks = match rule.check {
+            rules::Check::Plugin => true,
+            rules::Check::Node(_) => {
+                rule.meta.needs.flows
+                    || rule
+                        .meta
+                        .kinds
+                        .iter()
+                        .any(|&k| k == syntax_api::kinds::SOURCE_FILE || in_overlay(k))
+            }
+            _ => false,
+        };
+        walks && enabled(rule)
+    })
 }
 
 /// Spans of the comment tokens of `tree`.
@@ -282,22 +350,32 @@ pub fn comment_spans(tree: &syntax_api::Tree) -> Vec<Span> {
         .collect()
 }
 
-/// Applies directives to `raw` and sorts. Shared by [`lint`] and `nlint dev directives`.
-/// Directives that name a rule in `not_run` are never reported as unused.
+/// Applies the directives of `tree` (the main tree of the file) to `raw` and sorts. Shared by
+/// [`lint`] and `nlint dev directives`. Directives that name a rule in `not_run` are never
+/// reported as unused.
 pub fn finish(
-    source: &str,
-    comments: &[Span],
+    tree: &syntax_api::Tree,
     raw: Vec<Reported>,
     not_run: &BTreeSet<String>,
     registry: &Registry,
     settings: &Settings,
 ) -> Vec<Reported> {
+    let source = tree.source.as_str();
     let lines = LineIndex::new(source);
-    let mut dirs = directives::parse(source, comments);
+    let mut dirs = directives::parse(source, &comment_spans(tree));
+    let code_lines = if dirs
+        .iter()
+        .any(|d| d.kind == directives::DirectiveKind::DisableNextLine)
+    {
+        directives::code_lines(tree, &lines)
+    } else {
+        Vec::new()
+    };
     let severity_of = |name: &str| settings.severity(registry, name);
     let mut out = directives::apply(
         source,
         &lines,
+        &code_lines,
         &mut dirs,
         raw,
         not_run,

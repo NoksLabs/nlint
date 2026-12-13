@@ -31,6 +31,7 @@ jobs:
           - os: ubuntu-24.04
             node: current
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
@@ -112,6 +113,7 @@ jobs:
   types:
     name: types (rust-analyzer)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The goldens run in temporary copies outside the repository, where rust-toolchain.toml does
@@ -143,6 +145,7 @@ jobs:
   install-windows:
     name: install (windows-2025)
     runs-on: windows-2025
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the pinned toolchain (rust-toolchain.toml)

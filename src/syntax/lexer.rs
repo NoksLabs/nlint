@@ -37,6 +37,57 @@ impl Lexed {
     pub fn range(&self, i: usize) -> std::ops::Range<usize> {
         self.start[i] as usize..self.start[i + 1] as usize
     }
+
+    /// Splits each tuple-field float into `INT_NUMBER` `DOT` `INT_NUMBER`: a `FLOAT_NUMBER` of
+    /// the form `digits.digits` directly after a single `.` (not `..`), as in `t.0.1`.
+    ///
+    /// In ordinary code the parser splits such a float itself (the `FloatSplit` step), and the
+    /// tree is the same either way. Inside a token tree nothing splits it, so without this pass
+    /// a macro argument `t.0.1` keeps one `0.1` token, and the macro overlay (which shares the
+    /// main tree's tokens) could not give the inner field expression `t.0` its own span. Only
+    /// [`super::parse_with`] and [`super::parse_pattern`] apply it; [`lex`] is unchanged, so
+    /// token dumps still match rust-analyzer's lexer.
+    pub(crate) fn split_tuple_floats(&mut self, text: &str) {
+        let is_split = |kind: &[SyntaxKind], i: usize| {
+            kind[i] == FLOAT_NUMBER && i >= 1 && kind[i - 1] == DOT && (i < 2 || kind[i - 2] != DOT)
+        };
+        let simple = |s: &str| {
+            s.split_once('.').is_some_and(|(a, b)| {
+                !a.is_empty()
+                    && !b.is_empty()
+                    && a.bytes().all(|c| c.is_ascii_digit())
+                    && b.bytes().all(|c| c.is_ascii_digit())
+            })
+        };
+        let n = self.kind.len();
+        if !(0..n).any(|i| is_split(&self.kind, i) && simple(&text[self.range(i)])) {
+            return;
+        }
+        let mut kind = Vec::with_capacity(n + 8);
+        let mut start = Vec::with_capacity(n + 9);
+        // `new_index[i]`: the index of old token `i` (its first piece) in the new arrays.
+        let mut new_index = Vec::with_capacity(n);
+        for i in 0..n {
+            new_index.push(kind.len() as u32);
+            let range = self.range(i);
+            let s = &text[range.clone()];
+            if is_split(&self.kind, i) && simple(s) {
+                let dot = range.start + s.find('.').unwrap_or(0);
+                kind.extend([INT_NUMBER, DOT, INT_NUMBER]);
+                start.extend([range.start as u32, dot as u32, dot as u32 + 1]);
+            } else {
+                kind.push(self.kind[i]);
+                start.push(range.start as u32);
+            }
+        }
+        start.push(self.start[n]);
+        new_index.push(kind.len() as u32);
+        for (tok, _) in &mut self.errors {
+            *tok = new_index[*tok as usize];
+        }
+        self.kind = kind;
+        self.start = start;
+    }
 }
 
 /// Lexes `text` in `edition`.

@@ -181,7 +181,8 @@ pub fn parse_pattern(
     edition: Edition,
     macros: &MacroPaths,
 ) -> Result<(Parse, PatternEntry), SyntaxError> {
-    let lexed = lexer::lex_pattern(text, edition);
+    let mut lexed = lexer::lex_pattern(text, edition);
+    lexed.split_tuple_floats(text);
     if let Some((tok, msg)) = lexed.errors.first() {
         return Err(SyntaxError {
             offset: lexed.start[*tok as usize],
@@ -230,7 +231,8 @@ pub fn parse(source: impl Into<String>, edition: Edition) -> Parse {
 /// [`parse`] with `macros` overlaid on top of the std list ([`MACROS`]).
 pub fn parse_with(source: impl Into<String>, edition: Edition, macros: &MacroPaths) -> Parse {
     let source = source.into();
-    let lexed = lexer::lex(&source, edition);
+    let mut lexed = lexer::lex(&source, edition);
+    lexed.split_tuple_floats(&source);
     let (mut tree, errors) = tree::build_source_file(source, &lexed, edition);
     let overlay = overlay::build(&tree, &lexed, edition, macros);
     tree.source.shrink_to_fit();

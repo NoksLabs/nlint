@@ -213,10 +213,8 @@ fn render_directives(src: &str) -> String {
     }
     let lint = |text: &str| {
         let parse = syntax_api::parse_full(text, syntax_api::Edition::LATEST);
-        let comments = engine::comment_spans(&parse.tree);
         let diags = engine::finish(
-            text,
-            &comments,
+            &parse.tree,
             hits(text),
             &Default::default(),
             &registry,

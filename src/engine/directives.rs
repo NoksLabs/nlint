@@ -8,7 +8,8 @@
 //! // nlint-disable-file a     (anywhere in the file)
 //! ```
 //!
-//! No rule list means every rule. Text after `--` is a free-form reason. Block comments work
+//! `nlint-disable-next-line` skips lines that hold only attributes or comments, so it may sit
+//! above or between an item's attributes (see [`apply`]). No rule list means every rule. Text after `--` is a free-form reason. Block comments work
 //! too; doc comments (`///`, `//!`, `/** */`, `/*! */`) are never directives.
 //!
 //! `nlint-enable a` closes earlier `nlint-disable` comments that name `a`; it does not punch a
@@ -21,6 +22,7 @@ use std::collections::BTreeSet;
 
 use super::rules::{DEPRECATED_RULE, Registry, UNKNOWN_RULE, UNUSED_DIRECTIVE};
 use super::{Diagnostic, Edit, Fix, LineIndex, Severity, Span};
+use crate::syntax::{NodeId, SyntaxKind, Tree};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectiveKind {
@@ -148,9 +150,17 @@ pub type Reported = (Diagnostic, Severity);
 ///
 /// A disabling directive is not reported as unused for a rule in `not_run` (an enabled rule
 /// that did not run on this file), nor, when `not_run` is not empty, one without rule names.
+///
+/// `nlint-disable-next-line` covers the lines after it up to and including the first line with
+/// code, skipping lines that hold only attributes or comments (`code_lines`, from
+/// [`code_lines`]; it may be empty when there is no such directive). A report that starts on such
+/// a line and reaches the next line with code counts as being on all those lines, so a directive
+/// between an attribute and its item covers a report on the whole item.
+#[allow(clippy::too_many_arguments)]
 pub fn apply(
     source: &str,
     lines: &LineIndex,
+    code_lines: &[u32],
     directives: &mut [Directive],
     diagnostics: Vec<Reported>,
     not_run: &BTreeSet<String>,
@@ -202,15 +212,27 @@ pub fn apply(
         }
     }
 
+    // The last line of the file's code lines, for clamping.
+    let last_line = lines.line_count() - 1;
+    let code_line = |l: u32| code_lines.get(l as usize).copied().unwrap_or(l);
     let mut kept = Vec::new();
     for (diag, severity) in diagnostics {
         let line = lines.line(diag.span.start);
+        // `line..=line_end`: the report's lines for `nlint-disable-next-line`.
+        let line_end = match code_line(line) {
+            next if next != line && next <= last_line && diag.span.end > lines.start(next) => next,
+            _ => line,
+        };
         let mut suppressed = false;
         for d in directives.iter_mut() {
             let applies = match d.kind {
                 DirectiveKind::DisableFile => true,
                 DirectiveKind::DisableLine => lines.line(d.comment.start) == line,
-                DirectiveKind::DisableNextLine => lines.line(d.comment.end) + 1 == line,
+                DirectiveKind::DisableNextLine => {
+                    let first = lines.line(d.comment.end) + 1;
+                    let last = code_line(first).min(last_line);
+                    first <= last && first <= line_end && line <= last
+                }
                 DirectiveKind::Disable | DirectiveKind::Enable => false,
             };
             if applies {
@@ -309,6 +331,55 @@ pub fn apply(
         }
     }
     kept
+}
+
+/// For each 0-based line of `tree`'s source, the first line at or after it that is not
+/// skipped by `nlint-disable-next-line`: a line is skipped when it holds only attributes and
+/// comments (doc comments included). A blank line is not skipped. `lines.line_count()` when only
+/// skipped lines follow.
+pub fn code_lines(tree: &Tree, lines: &LineIndex) -> Vec<u32> {
+    const BLANK: u8 = 0;
+    const SKIP: u8 = 1;
+    const CODE: u8 = 2;
+    let n = lines.line_count() as usize;
+    let mut class = vec![BLANK; n];
+    // Token ranges of attributes, in source order (attributes do not nest).
+    let attrs: Vec<std::ops::Range<u32>> = (0..tree.node_count() as u32)
+        .map(NodeId)
+        .filter(|&id| tree.kind(id) == SyntaxKind::ATTR)
+        .map(|id| tree.node_tokens(id))
+        .collect();
+    let mut a = 0;
+    for t in 0..tree.token_count() as u32 {
+        let kind = tree.token_kind(t);
+        if kind == SyntaxKind::WHITESPACE {
+            continue;
+        }
+        while a < attrs.len() && attrs[a].end <= t {
+            a += 1;
+        }
+        let in_attr = attrs.get(a).is_some_and(|r| r.start <= t);
+        let comment = matches!(
+            kind,
+            SyntaxKind::COMMENT | SyntaxKind::OUTER_DOC_COMMENT | SyntaxKind::INNER_DOC_COMMENT
+        );
+        let c = if comment || in_attr { SKIP } else { CODE };
+        let range = tree.token_range(t);
+        let first = lines.line(range.start as u32);
+        let last = lines.line((range.end.max(range.start + 1) - 1) as u32);
+        for slot in &mut class[first as usize..=last as usize] {
+            *slot = (*slot).max(c);
+        }
+    }
+    let mut out = vec![0u32; n];
+    let mut next = n as u32;
+    for l in (0..n).rev() {
+        if class[l] != SKIP {
+            next = l as u32;
+        }
+        out[l] = next;
+    }
+    out
 }
 
 /// Marks `d` used if it covers `rule`. `which` selects one rule of a range entry
