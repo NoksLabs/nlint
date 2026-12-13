@@ -157,6 +157,9 @@ source spans, so reports inside `assert!(x.unwrap() > 0)` land on `x.unwrap()`. 
   or tracing's `?x` and `%x` field sigils.
 - Inside a second parse, a nested macro call has its own `TokenTree` node as well as the main tree's, so a
   `TokenTree` visitor can see the same brackets twice.
+- Type questions about these nodes answer only for a variable, parameter, `const` or `static` (a single name
+  or path, such as `x` in `assert!(x.unwrap() > 0)`); any other expression inside macro arguments, such as
+  `x.unwrap()` itself, is `null` / `"unknown"`. See [Type-aware rules](#type-aware-rules).
 
 ## The rule API
 
@@ -390,10 +393,12 @@ alone.
 - `ctx.types.definition(node)` returns where the expression's type is defined: `{ path, file, start, end }`,
   or `null`. `path` is the defining module plus the name, as rust-analyzer gives it
   (`alloc::vec::Vec`, `core::option::Option`, `my_crate::task::Task`), so it tells same-named types apart.
-  For a generic type it is the outermost named type (`Vec` for `Vec<Task<()>>`); references are looked
-  through. `file` is relative to `nlint.json` when the type is in your project, and absolute otherwise (for
-  the standard library and dependencies). Primitive types have no definition (`null`), and, as for
-  `typeOf`, a node that is not an expression has none either.
+  It is the named type the expression's type is, after references and pointers (`Vec` for
+  `&Vec<Task<()>>`). Tuples, arrays, slices, closures and `impl`/`dyn` types have no definition (`null`),
+  even when they contain a named type: `(Task, u8)` and `|| Task` are not `Task`. `file` is relative to
+  `nlint.json` when the type is in your project, and absolute otherwise (for the standard library and
+  dependencies). Primitive types have no definition (`null`), and, as for `typeOf`, a node that is not an
+  expression has none either.
 - `ctx.types.implements(node, "::core::clone::Clone")` returns `"holds"`, `"notProven"` or `"unknown"`.
   Never read `"unknown"` as "does not implement". It is `"unknown"` whenever rust-analyzer cannot evaluate the
   question, for example for a type the file does not import (`Duration` without `use std::time::Duration`),
@@ -402,9 +407,20 @@ alone.
 - rust-analyzer starts only when an enabled rule needs types. If loading the workspace takes more than two
   seconds, nlint prints a line on stderr saying that it is waiting. When rust-analyzer cannot run (not
   installed, or the workspace fails to load) or stops during the run, type-aware rules are skipped from then on
-  with one note per run and the exit code does not change. Type questions that rust-analyzer does not answer
-  in time are answered as `null` / `"unknown"` and counted in the same note. Pass `--require-types` to make
-  either case an error (exit 2), for CI.
+  with one note per run and the exit code does not change. A rust-analyzer that stops answering counts as
+  stopped: when a batch of type questions gets no answer for 30 seconds, those questions are answered as
+  `null` / `"unknown"`, counted in the note, and type-aware rules are skipped for the remaining files. In the
+  file where rust-analyzer stops, type-aware rules count as not run, so their suppression comments there are
+  not reported as unused. When rust-analyzer starts loading the workspace again during the run (a manifest
+  changed), nlint waits for it again, as at startup. Pass `--require-types` to make a skipped rule or a
+  question that timed out an error (exit 2), for CI.
+- Inside macro arguments (see [Macros](#macros)), rust-analyzer answers only for a variable, parameter,
+  `const` or `static` written as a single name or path: in `assert!(x.unwrap() > 0)` and
+  `println!("{}", x.unwrap())`, `typeOf(x)` is `Option<u8>`, so `option-unwrap` above reports there, but
+  `typeOf` of `x.unwrap()` is `null`. nlint asks about the name's declaration there, because rust-analyzer
+  does not map a question about a range inside macro arguments into the expansion. For a `const` or `static`,
+  the type is printed as its declaration writes it (`std::option::Option<u8>` if spelled that way), so match
+  with `definition` or on the last path segment.
 - Type-aware rules may run twice per file: a first pass records every type question so that nlint can ask
   rust-analyzer all of them at once, then the real pass answers them. Keep `create` and visitors free of
   side effects.

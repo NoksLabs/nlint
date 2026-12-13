@@ -148,9 +148,10 @@ declare module "nlint" {
      */
     typeOf(target: Span): string | null;
     /**
-     * Where the type of the expression at `target` is defined, with its path, or null. For a
-     * generic type it is the outermost named type (`Vec` for `Vec<Task<()>>`); references and
-     * pointers are looked through. Compare `path` to tell types with the same name apart.
+     * Where the type of the expression at `target` is defined, with its path, or null. It is
+     * the named type the expression's type is, after references and pointers (`Vec` for
+     * `&Vec<Task<()>>`); tuples, arrays, slices, closures and `impl`/`dyn` types have none, even
+     * when they contain a named type. Compare `path` to tell types with the same name apart.
      */
     definition(target: Span): TypeDefinition | null;
     /** Whether the type at `target` implements the trait at `traitPath` (`::core::clone::Clone`). */

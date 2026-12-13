@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! lint [--fix] [--types none|fake|unavailable] [--no-prefetch] [--timeout-ms N]   (the timeout applies after startup)
-//!      [--fake-exit-after N] [--fake-timeouts-after N] [--max-bytes N]
+//!      [--fake-exit-after N] [--fake-timeouts-after N] [--fake-reload-after N] [--max-bytes N]
 //!     Loads nlint.json and its plugins, prints the plugin rules, lints every `*.rs` file
 //!     (sorted) and prints the report, host failures, notes, the type queries the host made,
 //!     and whether the host process is gone afterwards. With `--fix`, also prints rewritten
@@ -41,7 +41,10 @@
 //! `Invalid` and `notProven` otherwise, logging every prefetch and query. With
 //! `--fake-exit-after N` it behaves like a server that exits after answering N queries (later
 //! queries are unknown and it reports itself unavailable); with `--fake-timeouts-after N`,
-//! queries after the first N time out. `--types unavailable` is a backend that reports itself
+//! queries after the first N time out, after which it reports itself unavailable (as
+//! rust-analyzer does after a batch times out); with `--fake-reload-after N`, the first
+//! readiness check after N answers reports `Loading` (a workspace reload) and the next one
+//! `Ready`. `--types unavailable` is a backend that reports itself
 //! unavailable; the default `none` means types are off. `--no-prefetch` turns off the
 //! recording pass.
 
@@ -395,6 +398,9 @@ struct FakeTypes {
     log: Log,
     exit_after: Option<usize>,
     timeouts_after: Option<usize>,
+    reload_after: Option<usize>,
+    /// The reload of `--fake-reload-after` was reported.
+    reloaded: bool,
     answered: usize,
     timed_out: usize,
 }
@@ -410,6 +416,17 @@ impl TypeBackend for FakeTypes {
         match self.exit_after {
             Some(n) if self.exited() => {
                 Readiness::Unavailable(format!("the dev backend exited after {n} queries"))
+            }
+            // As rust-analyzer: a query that timed out makes the backend unavailable.
+            _ if self.timed_out > 0 => {
+                Readiness::Unavailable("the dev backend did not answer in time".to_string())
+            }
+            _ if !self.reloaded && self.reload_after.is_some_and(|n| self.answered >= n) => {
+                self.reloaded = true;
+                self.log
+                    .borrow_mut()
+                    .push("readiness -> Loading (reloading the workspace)".to_string());
+                Readiness::Loading
             }
             _ => Readiness::Ready,
         }
@@ -536,7 +553,10 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
                     .ok_or("--timeout-ms needs a number")?;
                 timeout = Some(Duration::from_millis(ms));
             }
-            "--fake-exit-after" | "--fake-timeouts-after" | "--max-bytes" => {
+            "--fake-exit-after"
+            | "--fake-timeouts-after"
+            | "--fake-reload-after"
+            | "--max-bytes" => {
                 let n: usize = it
                     .next()
                     .and_then(|v| v.parse().ok())
@@ -544,6 +564,7 @@ fn lint_case(dir: &Path, args: &[&str]) -> Result<String, String> {
                 match a {
                     "--fake-exit-after" => fake.exit_after = Some(n),
                     "--fake-timeouts-after" => fake.timeouts_after = Some(n),
+                    "--fake-reload-after" => fake.reload_after = Some(n),
                     _ => max_bytes = Some(n),
                 }
             }

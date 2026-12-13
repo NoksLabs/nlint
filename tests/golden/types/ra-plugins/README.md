@@ -13,6 +13,8 @@ cargo run -- dev plugins --golden tests/golden/types/ra-plugins
 
 Use `--rust-analyzer <path>` in a case's `args`, or `NLINT_RUST_ANALYZER=<path>`, to pick another
 binary. `option-unwrap` is the end-to-end type check: a TypeScript rule that reports `.unwrap()` only when the
-receiver is an `Option` (not a `Result`), next to a syntax-only rule that reports every `.unwrap()`.
+receiver is an `Option` (not a `Result`), next to a syntax-only rule that reports every `.unwrap()`; it covers
+receivers inside `assert!`, `println!`, `vec!` and `assert_eq!` arguments too.
 `task-handle` checks `ctx.types.definition`: a rule reports a `spawn(...)` call that is a statement of its own
-only when its type is defined at `handles::exec::task::Task`, not for another type named `Task`.
+only when its type is defined at `handles::exec::task::Task`, not for another type named `Task`, nor for a
+tuple, array or closure that contains a `Task`.

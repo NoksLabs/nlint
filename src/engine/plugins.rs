@@ -429,17 +429,29 @@ impl Types {
 
     /// After a file: tells the backend the file is done, and checks that the backend is still
     /// usable. If it is not, the type-aware `rules` count as skipped and types stay off.
-    fn after_file(&mut self, file: &FileRef<'_>, rules: &[&str]) {
+    ///
+    /// Returns whether the type answers for this file can be trusted: false when the backend
+    /// stopped or when queries timed out during the file (`timed_out_before` is the count
+    /// before it). The caller then counts the type-aware rules as not run on this file, so
+    /// that their directives are not reported as unused.
+    fn after_file(&mut self, file: &FileRef<'_>, rules: &[&str], timed_out_before: usize) -> bool {
         if self.unusable.is_some() {
-            return;
+            return false;
         }
         let Some(backend) = self.backend.as_deref_mut() else {
-            return;
+            return false;
         };
         backend.done(file.file);
-        let why = match backend.readiness() {
-            Readiness::Ready | Readiness::Degraded(_) => return,
-            Readiness::Loading => "it is loading the workspace again".to_string(),
+        let complete = backend.timed_out() == timed_out_before;
+        let mut readiness = backend.readiness();
+        if readiness == Readiness::Loading {
+            // The workspace is loading again (a manifest changed, for example). Ask once more:
+            // a backend waits up to its ready timeout before it answers `Loading` again.
+            readiness = backend.readiness();
+        }
+        let why = match readiness {
+            Readiness::Ready | Readiness::Degraded(_) => return complete,
+            Readiness::Loading => "it was still loading the workspace again".to_string(),
             Readiness::Unavailable(why) => why,
         };
         self.unusable = Some(format!(
@@ -447,6 +459,7 @@ impl Types {
             file.path
         ));
         self.skipped.extend(rules.iter().map(|n| n.to_string()));
+        false
     }
 
     /// Type queries that the backend did not answer in time (answered as unknown).
@@ -578,6 +591,8 @@ fn run_plugins(
     }
     let error_severity = settings.severity(registry, PLUGIN_ERROR);
     let source = tree.source.as_str();
+    // Timeouts before this file; the prefetch below counts as part of it.
+    let timed_out_before = types.timed_out();
     if types_ok && types.prefetch {
         let flows = rules
             .iter()
@@ -652,8 +667,10 @@ fn run_plugins(
         }
     };
     let result = plugins.host.call("lintFile", params, &mut on_request);
-    if types_ok {
-        types.after_file(&target, &type_aware);
+    // Type answers that were lost on this file (the backend stopped, or queries timed out)
+    // were `null`: the type-aware rules did not really run here.
+    if types_ok && !types.after_file(&target, &type_aware, timed_out_before) {
+        not_run.extend(type_aware.iter().map(|n| n.to_string()));
     }
     let error = |span: Span, message: String| {
         (

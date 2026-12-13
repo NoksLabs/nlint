@@ -1,0 +1,1 @@
+lint --fix --types fake --no-prefetch --fake-timeouts-after 3

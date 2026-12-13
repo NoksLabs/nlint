@@ -8,13 +8,16 @@
 //! - Startup: `initialize` with `checkOnSave: false` and `cachePriming.enable: false`,
 //!   asking for UTF-8 positions, plain-text hover and `experimental/serverStatus`.
 //! - Readiness: the first `serverStatus` with `quiescent: true`, waited for up to a timeout.
-//!   No request is sent before that, so no early `null` is ever taken as an answer.
+//!   No request is sent before that, so no early `null` is ever taken as an answer. A status
+//!   with `quiescent: false` after that (a workspace reload) is waited for again, with a fresh
+//!   timeout, before the next request.
 //!   `health: "error"` means degraded.
 //! - Queries: `TypeOf` is a hover over a range, accepted only when the hover's range is the
 //!   requested range (otherwise it describes an enclosing expression). `TypeDefinition` is the
 //!   first "go to type" hover action of the same hover (rust-analyzer's `HoverAction::GoToType`,
 //!   whose tooltip is the type's module path and name), with the same range check, so one
-//!   request answers both. `Definition` and
+//!   request answers both; it is kept only when the hover's type is that type itself (not a
+//!   tuple, array, slice or closure that contains it). `Definition` and
 //!   `Implementations` are the standard requests; `Implements` asks
 //!   `rust-analyzer/evaluatePredicate` for `<TypeOf>: <trait path>` at the start of the span,
 //!   and asks once more without the default allocator argument (`, Global`) when the first
@@ -24,7 +27,9 @@
 //!   engine is done with them, so the server does not keep every buffer of the run.
 //! - A server that exits during the run (its output closes or a write fails) reports itself
 //!   [`Readiness::Unavailable`] from then on. Requests that get no answer within the request
-//!   timeout are answered as unknown and counted ([`TypeBackend::timed_out`]).
+//!   timeout are answered as unknown and counted ([`TypeBackend::timed_out`]); a batch that
+//!   times out also makes the server unavailable ("did not answer within Ns"), so a stalled
+//!   server costs one timeout per run, not one per file.
 //!
 //! Protocol details follow rust-analyzer's `crates/rust-analyzer/src/lsp/ext.rs`,
 //! `handlers/request.rs` (`handle_hover`, `handle_evaluate_predicate`),
@@ -89,11 +94,17 @@ struct Server {
     version: String,
     encoding: Encoding,
     started: Instant,
+    /// Until when to wait for the server to become quiescent: set at startup, and again
+    /// when the server starts loading the workspace again during the run.
     ready_deadline: Instant,
+    ready_timeout: Duration,
     request_timeout: Duration,
     /// `Some` once the server was quiescent.
     ready: Option<Readiness>,
-    /// Why the server stopped working during the run, once it has.
+    /// The `quiescent` flag of the last status. False again while a workspace reload runs.
+    quiescent: bool,
+    /// Why the server stopped working during the run, once it has (the full reason, as
+    /// [`Readiness::Unavailable`] shows it).
     lost: Option<String>,
     /// Requests given up on after the request timeout.
     timed_out: usize,
@@ -123,6 +134,9 @@ struct Pending {
     attempts: u32,
     /// The predicate was re-sent without `, Global`.
     stripped: bool,
+    /// A type hover re-sent as a position hover over the last token of a path, which
+    /// rust-analyzer maps through macro expansions (a ranged hover it does not).
+    fallback: bool,
 }
 
 impl RustAnalyzer {
@@ -181,8 +195,7 @@ impl TypeBackend for RustAnalyzer {
             State::Running(server) => server,
             State::Unavailable(reason) => return Readiness::Unavailable(reason.clone()),
         };
-        if let Some(why) = server.lost.clone() {
-            let reason = format!("rust-analyzer stopped: {why}");
+        if let Some(reason) = server.lost.clone() {
             self.timed_out_before += server.timed_out;
             self.state = State::Unavailable(reason.clone());
             return Readiness::Unavailable(reason);
@@ -434,8 +447,10 @@ impl Server {
             encoding,
             started,
             ready_deadline: Instant::now() + options.ready_timeout,
+            ready_timeout: options.ready_timeout,
             request_timeout: options.request_timeout,
             ready: None,
+            quiescent: false,
             lost: None,
             timed_out: 0,
             ready_after: None,
@@ -462,6 +477,12 @@ impl Server {
             .trim()
             .to_string();
         let quiescent = params.get("quiescent").and_then(Value::as_bool) == Some(true);
+        if self.ready.is_some() && self.quiescent && !quiescent {
+            // A workspace reload (a manifest changed, for example): wait for it again, with a
+            // fresh ready timeout, before trusting answers.
+            self.ready_deadline = Instant::now() + self.ready_timeout;
+        }
+        self.quiescent = quiescent;
         if quiescent && self.ready.is_none() {
             self.ready_after = Some(self.started.elapsed());
             self.ready = Some(if self.health == "error" {
@@ -478,14 +499,31 @@ impl Server {
     }
 
     /// Waits until the server is quiescent or the ready deadline passes. `Err` when the
-    /// server is gone.
+    /// server is gone. A server that starts loading the workspace again after it was ready is
+    /// waited for in the same way, with a fresh ready timeout.
     fn wait_ready(&mut self) -> Result<Readiness, String> {
         if self.conn.is_closed() {
             return Err("rust-analyzer exited".to_string());
         }
+        // Read the statuses that arrived since the last request (a reload may have started).
+        loop {
+            match self.conn.recv(Instant::now()) {
+                Ok(Incoming::Notification { method, params }) => {
+                    self.on_notification(&method, &params);
+                }
+                Ok(Incoming::Response { .. }) => {}
+                Err(RecvError::Timeout) => break,
+                Err(RecvError::Closed(why)) => return Err(format!("rust-analyzer exited: {why}")),
+            }
+        }
+        let what = if self.ready.is_some() {
+            "reload"
+        } else {
+            "load"
+        };
         // Say on stderr why nothing happens when loading takes a while.
-        let mut notice = (self.ready.is_none()).then(|| Instant::now() + READY_NOTICE_AFTER);
-        while self.ready.is_none() {
+        let mut notice = (!self.quiescent).then(|| Instant::now() + READY_NOTICE_AFTER);
+        while self.ready.is_none() || !self.quiescent {
             // After the deadline, still drain what already arrived without blocking.
             let until = notice.map_or(self.ready_deadline, |n| n.min(self.ready_deadline));
             let deadline = until.max(Instant::now());
@@ -502,7 +540,7 @@ impl Server {
                         .ready_deadline
                         .saturating_duration_since(Instant::now());
                     eprintln!(
-                        "nlint: waiting for rust-analyzer to load the workspace (up to {}s more)",
+                        "nlint: waiting for rust-analyzer to {what} the workspace (up to {}s more)",
                         left.as_secs()
                     );
                 }
@@ -558,8 +596,7 @@ impl Server {
             }
         };
         if let Err(e) = sent {
-            self.lost
-                .get_or_insert_with(|| format!("the connection closed ({e})"));
+            self.lose(format!("the connection closed ({e})"));
             return None;
         }
         let version = match previous {
@@ -595,9 +632,14 @@ impl Server {
             Value::object([("uri", Value::from(path_to_uri(&path)))]),
         )]);
         if let Err(e) = self.conn.notify("textDocument/didClose", params) {
-            self.lost
-                .get_or_insert_with(|| format!("the connection closed ({e})"));
+            self.lose(format!("the connection closed ({e})"));
         }
+    }
+
+    /// Records that the server stopped during the run (the first reason wins).
+    fn lose(&mut self, why: String) {
+        self.lost
+            .get_or_insert_with(|| format!("rust-analyzer stopped: {why}"));
     }
 
     fn cached(&self, file: &Path, query: &Query) -> Option<Answer> {
@@ -655,6 +697,45 @@ impl Server {
         self.run(batch);
     }
 
+    /// The LSP position of byte `offset` in the loaded file `path`.
+    fn position(&self, path: &Path, offset: u32) -> Value {
+        let state = &self.files[path];
+        let (line, character) = state.index.position(&state.text, offset, self.encoding);
+        Value::object([
+            ("line", Value::from(line)),
+            ("character", Value::from(character)),
+        ])
+    }
+
+    /// When the text at `span` is a path (`x`, `LIMIT`, `config::LIMIT`), the span and text of
+    /// its last segment.
+    fn last_token(&self, path: &Path, span: Span) -> Option<(Span, String)> {
+        let text = self
+            .files
+            .get(path)?
+            .text
+            .get(span.start as usize..span.end as usize)?;
+        let text = text.strip_prefix("::").unwrap_or(text);
+        let ident = |s: &str| {
+            s.chars()
+                .next()
+                .is_some_and(|c| c.is_alphabetic() || c == '_')
+                && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+        };
+        if !text.split("::").all(ident) {
+            return None;
+        }
+        let name = text.rsplit("::").next()?;
+        let start = span.end - u32::try_from(name.len()).ok()?;
+        Some((
+            Span {
+                start,
+                end: span.end,
+            },
+            name.to_string(),
+        ))
+    }
+
     /// Builds the request for `key` (the predicate text is added by the caller).
     fn request_for(&self, path: &Path, key: CacheKey) -> Pending {
         let state = &self.files[path];
@@ -703,6 +784,7 @@ impl Server {
             params,
             attempts: 0,
             stripped: false,
+            fallback: false,
         }
     }
 
@@ -732,13 +814,23 @@ impl Server {
                     break;
                 }
                 Err(RecvError::Closed(why)) => {
-                    self.lost.get_or_insert(why);
+                    self.lose(why);
                     break;
                 }
             }
         }
         if timed_out {
+            // A batch gets no answer at all for a full request timeout only when the server
+            // stalls; rust-analyzer answers hovers in milliseconds. Waiting again for every
+            // later file would turn a stall into an hour-long run, so one silent batch ends
+            // the server for this run: type-aware rules are skipped from the next file on.
             self.timed_out += pending.len();
+            self.lost.get_or_insert_with(|| {
+                format!(
+                    "rust-analyzer did not answer within {}s",
+                    self.request_timeout.as_secs()
+                )
+            });
         }
         for (id, p) in pending {
             let _ = self.conn.cancel(id);
@@ -752,8 +844,7 @@ impl Server {
                 pending.insert(id, p);
             }
             Err(e) => {
-                self.lost
-                    .get_or_insert_with(|| format!("the connection closed ({e})"));
+                self.lose(format!("the connection closed ({e})"));
                 self.cache.insert(p.key, Answer::Unknown);
             }
         }
@@ -810,10 +901,44 @@ impl Server {
                 // the requested range is about this node.
                 Query::TypeOf(s) | Query::TypeDefinition(s) => {
                     let (path, hash) = (p.key.0.clone(), p.key.1);
-                    let same = v.get("range").and_then(|r| self.span_of(&path, r)) == Some(*s);
-                    let (ty, def) = if same {
-                        let ty = hover_type(&v).map_or(Answer::Unknown, Answer::Type);
-                        (ty, self.type_definition(&v).unwrap_or(Answer::Unknown))
+                    let range = v.get("range").and_then(|r| self.span_of(&path, r));
+                    let last = self.last_token(&path, *s);
+                    let (ty, def) = if p.fallback {
+                        // A position hover over the last token: a variable, parameter, const
+                        // or static, read from its declaration.
+                        let text = last
+                            .filter(|&(span, _)| range == Some(span))
+                            .and_then(|(_, name)| binding_type(&v, &name));
+                        let def = text
+                            .as_deref()
+                            .and_then(|t| self.type_definition(&v, t, true));
+                        (
+                            text.map_or(Answer::Unknown, Answer::Type),
+                            def.unwrap_or(Answer::Unknown),
+                        )
+                    } else if range != Some(*s)
+                        && let Some((token, _)) = last
+                    {
+                        // rust-analyzer does not map a ranged hover inside macro arguments
+                        // into the expansion; it describes the whole macro call. A position
+                        // hover is mapped, so ask again over the last token of the path.
+                        let pos = self.position(&path, token.start);
+                        if let Value::Object(members) = &mut p.params {
+                            members.retain(|(k, _)| k != "position");
+                            members.push(("position".to_string(), pos));
+                        }
+                        p.fallback = true;
+                        self.send(p, pending);
+                        return;
+                    } else if range == Some(*s) {
+                        let text = hover_type(&v);
+                        let def = text
+                            .as_deref()
+                            .and_then(|t| self.type_definition(&v, t, false));
+                        (
+                            text.map_or(Answer::Unknown, Answer::Type),
+                            def.unwrap_or(Answer::Unknown),
+                        )
                     } else {
                         (Answer::Unknown, Answer::Unknown)
                     };
@@ -838,24 +963,46 @@ impl Server {
         self.cache.insert(p.key, answer);
     }
 
-    /// The first `rust-analyzer.gotoLocation` command of a hover's actions: the outermost
-    /// named type. Its tooltip is the path (`alloc::vec::Vec`); the title (the bare name) is
-    /// used when there is none.
-    fn type_definition(&mut self, hover: &Value) -> Option<Answer> {
-        let command = hover
+    /// The `rust-analyzer.gotoLocation` command of a hover's actions for the type `ty` itself.
+    /// Its tooltip is the path (`alloc::vec::Vec`); the title is the bare name.
+    ///
+    /// rust-analyzer lists every named type that occurs in the type (`walk_and_push_ty`,
+    /// `crates/ide/src/hover.rs:695`), so `(Task, u8)`, `[Task; 1]` and a closure returning `Task`
+    /// all list `Task`. A target is kept only when `ty`, after leading references, pointers and
+    /// lifetimes, is a path whose last segment is the target's name (`Vec<u8>` for
+    /// `alloc::vec::Vec`); otherwise there is none. A ranged hover lists the targets in
+    /// pre-order (`crates/hir/src/lib.rs:5725`), so the first one with that name is the outer
+    /// type. A position hover (`sorted`) lists them by path (`crates/ide/src/hover.rs:754`), so
+    /// two targets with the same name are ambiguous there and give none.
+    fn type_definition(&mut self, hover: &Value, ty: &str, sorted: bool) -> Option<Answer> {
+        let name = leading_name(ty)?;
+        fn title(c: &Value) -> Option<&str> {
+            c.get("title").and_then(Value::as_str)
+        }
+        let mut named = hover
             .get("actions")?
             .as_array()?
             .iter()
             .filter_map(|group| group.get("commands")?.as_array())
             .flatten()
-            .find(|c| {
+            .filter(|c| {
                 c.get("command").and_then(Value::as_str) == Some("rust-analyzer.gotoLocation")
-            })?;
+            })
+            .filter(|c| {
+                title(c) == Some(name)
+                    || c.get("tooltip")
+                        .and_then(Value::as_str)
+                        .is_some_and(|t| t.rsplit("::").next() == Some(name))
+            });
+        let command = named.next()?;
+        if sorted && named.next().is_some() {
+            return None;
+        }
         let path = command
             .get("tooltip")
             .and_then(Value::as_str)
             .filter(|t| !t.is_empty())
-            .or_else(|| command.get("title").and_then(Value::as_str))?
+            .or_else(|| title(command))?
             .to_string();
         let target = command.get("arguments")?.as_array()?.first()?;
         let location = self.locations(target).into_iter().next()?;
@@ -934,6 +1081,92 @@ fn strip_global(text: &str) -> Option<String> {
         .then(|| text.replace(", Global>", ">"))
 }
 
+/// The type of `name` from a position hover over a binding: the first line `let x: T`,
+/// `let mut x: T`, `x: T` or `mut x: T` (a parameter; `Definition::label`,
+/// `crates/ide-db/src/defs.rs:330-343`, with the inferred type, not truncated), or a line
+/// `const NAME: T` / `static [mut] NAME: T` after the module line, with any visibility and the
+/// value appended (`crates/hir/src/display.rs:860-892`; the type is the declared one, as
+/// written). A field, function or other item gives `None`.
+fn binding_type(v: &Value, name: &str) -> Option<String> {
+    let text = hover_text(v)?;
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let first = lines.next()?;
+    let local = first.strip_prefix("let ").unwrap_or(first);
+    let local = local.strip_prefix("mut ").unwrap_or(local);
+    if let Some(ty) = local.strip_prefix(name).and_then(|r| r.strip_prefix(": ")) {
+        return Some(ty.trim().to_string()).filter(|t| !t.is_empty());
+    }
+    // The label follows the module line (`markup`, `crates/ide/src/hover/render.rs:1132-1137`);
+    // later lines are docs, which must not be read as a declaration.
+    std::iter::once(first).chain(lines.next()).find_map(|line| {
+        let mut rest = line;
+        if let Some(r) = rest.strip_prefix("pub") {
+            rest = match r.strip_prefix('(') {
+                Some(r) => r.split_once(") ")?.1,
+                None => r.strip_prefix(' ')?,
+            };
+        }
+        let rest = rest
+            .strip_prefix("const ")
+            .or_else(|| rest.strip_prefix("static mut "))
+            .or_else(|| rest.strip_prefix("static "))?;
+        let ty = rest.strip_prefix(name)?.strip_prefix(": ")?;
+        let ty = top_level_split(ty, " = ").map_or(ty, |(t, _)| t).trim();
+        (!ty.is_empty()).then(|| ty.to_string())
+    })
+}
+
+/// Splits `s` at the first `sep` outside brackets.
+fn top_level_split<'a>(s: &'a str, sep: &str) -> Option<(&'a str, &'a str)> {
+    let mut depth = 0i32;
+    for (i, c) in s.char_indices() {
+        match c {
+            '<' | '(' | '[' | '{' => depth += 1,
+            '>' | ')' | ']' | '}' => depth -= 1,
+            _ if depth == 0 && s[i..].starts_with(sep) => {
+                return Some((&s[..i], &s[i + sep.len()..]));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The last segment of the path that `ty` starts with, after leading `&`, `&mut`, `*const`,
+/// `*mut` and lifetimes: `Option` for `&'a mut core::option::Option<u8>`. `None` when the type
+/// is not a path (a tuple, array, slice, `impl Trait`, `dyn Trait`, `fn` pointer).
+fn leading_name(ty: &str) -> Option<&str> {
+    let mut rest = ty.trim_start();
+    loop {
+        let before = rest;
+        if let Some(r) = rest.strip_prefix('&') {
+            rest = r.trim_start();
+        }
+        if let Some(r) = rest.strip_prefix('\'') {
+            // A lifetime: `'a `.
+            let end = r
+                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .unwrap_or(r.len());
+            rest = r[end..].trim_start();
+        }
+        for kw in ["mut ", "*const ", "*mut "] {
+            if let Some(r) = rest.strip_prefix(kw) {
+                rest = r.trim_start();
+            }
+        }
+        if rest == before {
+            break;
+        }
+    }
+    let path_end = rest
+        .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
+        .unwrap_or(rest.len());
+    let name = rest[..path_end].rsplit("::").next()?;
+    let keyword = matches!(name, "impl" | "dyn" | "fn" | "unsafe" | "extern");
+    let first = name.chars().next()?;
+    (!keyword && (first.is_alphabetic() || first == '_')).then_some(name)
+}
+
 fn hash_text(text: &str) -> u64 {
     let mut h = DefaultHasher::new();
     text.hash(&mut h);
@@ -943,6 +1176,14 @@ fn hash_text(text: &str) -> u64 {
 /// The type from a ranged hover in plain text: either the first line, or the `Type:` line
 /// when the expression is coerced (`Type: X` / `Coerced to: Y`).
 fn hover_type(v: &Value) -> Option<String> {
+    let text = hover_text(v)?;
+    let first = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let ty = first.strip_prefix("Type:").map_or(first, str::trim);
+    (!ty.is_empty()).then(|| ty.to_string())
+}
+
+/// The plain text of a hover.
+fn hover_text(v: &Value) -> Option<&str> {
     let contents = v.get("contents")?;
     let text = match contents {
         Value::String(s) => s.as_str(),
@@ -953,7 +1194,5 @@ fn hover_type(v: &Value) -> Option<String> {
             .or_else(|| items.first()?.get("value")?.as_str())?,
         _ => return None,
     };
-    let first = text.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let ty = first.strip_prefix("Type:").map_or(first, str::trim);
-    (!ty.is_empty()).then(|| ty.to_string())
+    Some(text)
 }

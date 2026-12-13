@@ -11,7 +11,7 @@
 //! |---|---|---|
 //! | `init` | `{version, plugins: [absolute path], kinds: [PascalCase name by kind value]}` | `{host, rules: [{name, meta}], errors: [{plugin, message}]}` |
 //! | `configure` | `{rules: {name: options}}` | `null` |
-//! | `lintFile` | `{path, source, rules: [name], options: {name: options}, tree: Tree?, matches: [], flows: [Flow]?, recordTypes?}` | `{diagnostics, errors, usesNodes, timings, typeQueries}` |
+//! | `lintFile` | `{path, source, rules: [name], options: {name: options}, tree: Tree?, matches: [], flows: [Flow]?, recordTypes?}` | `{diagnostics, errors, usesNodes, typeQueries}` |
 //! | `shutdown` | `null` | `null`, then the host exits |
 //!
 //! `lintFile.options` holds the options of the file's settings (top-level `rules`, then the
@@ -28,8 +28,10 @@
 //! (u32), sourceLen}`. `sigTok` is each node's first significant token
 //! ([`crate::syntax::Tree::significant_first_tokens`]); the host reports a node from there. The
 //! tree is the main tree with the macro overlay spliced in ([`crate::syntax::Overlay::merged`]).
-//! `flows` is sent only when an enabled rule declares `meta.needs.flows`, as `[{root, subject,
-//! steps: [{kind, name, callee, node, args: [id], start, end}]}]` with node ids of that tree.
+//! `flows` is sent only when an enabled rule declares `meta.needs.flows`, as base64 of
+//! little-endian `u32`s, flow after flow: `root, subject, stepCount`, then `kind, node` per step,
+//! with node ids of that tree and kind codes 0 method, 1 path, 2 call, 3 try, 4 await. The host
+//! reads names, callees, arguments and spans from the tree, as [`crate::flow`] defines them.
 //! `matches` is reserved and sent empty.
 //!
 //! The host exits when its stdin closes, so it never outlives nlint, and [`Host`]'s `Drop`
@@ -271,33 +273,22 @@ fn cached_script(dir: &Path) -> Result<PathBuf, String> {
 
 /// The wire form of the maximal flows of `tree` (see the module docs).
 pub fn encode_flows(tree: &Tree) -> Value {
-    let id = |n: crate::syntax::NodeId| Value::Int(i64::from(n.0));
-    Value::Array(
-        crate::flow::flows(tree)
-            .iter()
-            .map(|f| {
-                let steps = f.steps.iter().map(|s| {
-                    Value::object([
-                        ("kind", Value::from(s.kind.as_str())),
-                        ("name", Value::from(s.name)),
-                        ("callee", Value::from(s.callee)),
-                        ("node", id(s.node)),
-                        (
-                            "args",
-                            Value::Array(s.args.iter().map(|&a| id(a)).collect()),
-                        ),
-                        ("start", Value::Int(i64::from(s.span.start))),
-                        ("end", Value::Int(i64::from(s.span.end))),
-                    ])
-                });
-                Value::object([
-                    ("root", id(f.root)),
-                    ("subject", id(f.subject)),
-                    ("steps", Value::Array(steps.collect())),
-                ])
-            })
-            .collect(),
-    )
+    use crate::flow::StepKind;
+    let mut out = Vec::new();
+    for f in crate::flow::flows(tree) {
+        out.extend([f.root.0, f.subject.0, f.steps.len() as u32]);
+        for s in &f.steps {
+            let kind = match s.kind {
+                StepKind::Method => 0,
+                StepKind::Path => 1,
+                StepKind::Call => 2,
+                StepKind::Try => 3,
+                StepKind::Await => 4,
+            };
+            out.extend([kind, s.node.0]);
+        }
+    }
+    Value::from(le_u32(&out))
 }
 
 /// Standard base64 with padding.

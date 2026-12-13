@@ -1,0 +1,13 @@
+rules:
+  t/typed group=plugin fixable=- types=true default=off
+report:
+src/a.rs:2:5: warning[t/typed]: call of type Fake<`f()`>
+src/b.rs:2:5: warning[t/typed]: call of type Fake<`f()`>
+2 problems (0 errors, 2 warnings)
+note: 1 type-aware rule skipped: the type backend stopped while linting src/b.rs: the dev backend exited after 3 queries
+types:
+  src/a.rs: typeOf 13..16 -> Type("Fake<`f()`>")
+  src/a.rs: typeOf 61..64 -> Type("Fake<`g()`>")
+  src/b.rs: typeOf 13..16 -> Type("Fake<`f()`>")
+  src/b.rs: typeOf 61..64 -> Unknown (exited)
+host process: exited

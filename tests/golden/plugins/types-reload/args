@@ -1,0 +1,1 @@
+lint --types fake --no-prefetch --fake-reload-after 3

@@ -1,0 +1,19 @@
+rules:
+  t/type-of-call group=plugin fixable=- types=true default=off
+report:
+src/a.rs:2:5: warning[t/type-of-call]: call of type Fake<`f()`>
+src/a.rs:3:5: warning[t/type-of-call]: call of type Fake<`g()`>
+src/b.rs:2:5: warning[t/type-of-call]: call of type Fake<`f()`>
+src/b.rs:3:5: warning[t/type-of-call]: call of type Fake<`g()`>
+src/c.rs:2:5: warning[t/type-of-call]: call of type Fake<`f()`>
+src/c.rs:3:5: warning[t/type-of-call]: call of type Fake<`g()`>
+6 problems (0 errors, 6 warnings)
+types:
+  src/a.rs: typeOf 13..16 -> Type("Fake<`f()`>")
+  src/a.rs: typeOf 22..25 -> Type("Fake<`g()`>")
+  src/b.rs: typeOf 13..16 -> Type("Fake<`f()`>")
+  src/b.rs: typeOf 22..25 -> Type("Fake<`g()`>")
+  readiness -> Loading (reloading the workspace)
+  src/c.rs: typeOf 13..16 -> Type("Fake<`f()`>")
+  src/c.rs: typeOf 22..25 -> Type("Fake<`g()`>")
+host process: exited

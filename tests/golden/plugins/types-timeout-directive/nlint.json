@@ -1,0 +1,1 @@
+{ "plugins": ["./types.ts"], "rules": { "t/typed": "warn" } }

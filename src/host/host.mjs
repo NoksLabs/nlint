@@ -90,6 +90,9 @@ function main() {
     if (msg.method === "lintFile" && msg.params?.tree) {
       msg.params.tree = treeBuffers(msg.params.tree, transfer);
     }
+    if (msg.method === "lintFile" && typeof msg.params?.flows === "string") {
+      msg.params.flows = treeBuffers({ flows: msg.params.flows }, transfer, ["flows"]).flows;
+    }
     rules.postMessage({ id: msg.id, method: msg.method, params: msg.params }, transfer);
   };
 
@@ -138,10 +141,12 @@ function main() {
   process.stdin.on("error", () => process.exit(0));
 }
 
-// The base64 columns of a wire tree as ArrayBuffers, added to `transfer`.
-function treeBuffers(w, transfer) {
+const TREE_COLUMNS = ["kind", "parent", "firstTok", "lastTok", "subtreeEnd", "tokStart", "tokKind", "sigTok"];
+
+// The base64 columns of a wire tree (or `keys` of `w`) as ArrayBuffers, added to `transfer`.
+function treeBuffers(w, transfer, keys = TREE_COLUMNS) {
   const out = { ...w };
-  for (const key of ["kind", "parent", "firstTok", "lastTok", "subtreeEnd", "tokStart", "tokKind", "sigTok"]) {
+  for (const key of keys) {
     if (typeof w[key] !== "string") continue;
     const b = Buffer.from(w[key], "base64");
     // Small buffers share Node's pool, which must not be transferred: copy those.
@@ -271,13 +276,12 @@ async function worker() {
     let tree = params.tree ? decodeTree(params.tree) : null;
     const getTree = () => (tree ??= decodeTree(ask("file/tree", {})));
 
-    // Flows, built on first use: { list, byStep: step node id -> flow, byRoot: root id -> flow }.
+    // Flows, indexed on first use; see `indexFlows`.
     let flowIndex = null;
-    const getFlows = () => (flowIndex ??= indexFlows(getTree(), params.flows ?? []));
+    const getFlows = () => (flowIndex ??= indexFlows(getTree(), source, params.flows));
 
     const diagnostics = [];
     const errors = [];
-    const timings = {};
     // Recording pass: `ctx.types.*` records its queries instead of asking nlint.
     const recorded = params.recordTypes ? [] : null;
     const active = []; // { name, entry, visitor, current }
@@ -286,7 +290,6 @@ async function worker() {
     for (const name of params.rules) {
       const entry = rules.get(name);
       if (!entry) continue;
-      const started = performance.now();
       const state = { name, entry, current: null, failed: false };
       const ctx = makeContext(state, source, getTree, getFlows, params, diagnostics, recorded);
       try {
@@ -297,7 +300,6 @@ async function worker() {
       } catch (e) {
         errors.push(ruleError(state, e));
       }
-      timings[name] = performance.now() - started;
     }
 
     if (active.length > 0 && usesNodes) {
@@ -334,7 +336,6 @@ async function worker() {
       const call = (list, id, arg) => {
         for (const [state, fn] of list) {
           if (state.failed) continue;
-          const started = performance.now();
           const node = t.node(id);
           state.current = node;
           try {
@@ -344,7 +345,6 @@ async function worker() {
             errors.push(ruleError(state, e));
           }
           state.current = null;
-          timings[state.name] += performance.now() - started;
         }
       };
       const n = t.kind.length;
@@ -357,7 +357,7 @@ async function worker() {
         const k = t.kind[id];
         if (enter.has(k)) call(enter.get(k), id);
         if (onFlow.length > 0) {
-          const flow = getFlows().byRoot.get(id);
+          const flow = getFlows().byRoot(id);
           if (flow) call(onFlow, id, flow);
         }
         if (exit.has(k)) open.push(id);
@@ -368,8 +368,7 @@ async function worker() {
       }
     }
 
-    for (const k of Object.keys(timings)) timings[k] = Math.round(timings[k] * 1000) / 1000;
-    return { diagnostics, errors, usesNodes, timings, typeQueries: recorded ?? [] };
+    return { diagnostics, errors, usesNodes, typeQueries: recorded ?? [] };
   }
 
   function ruleError(state, e) {
@@ -415,28 +414,109 @@ async function worker() {
     return t;
   }
 
-  /** Flow objects over tree `t` from the wire form (see `src/host/mod.rs`). */
-  function indexFlows(t, wire) {
-    const byStep = new Map();
-    const byRoot = new Map();
-    const list = wire.map((f) => {
-      const flow = {
-        node: t.node(f.root),
-        subject: t.node(f.subject),
-        steps: f.steps.map((s) => ({
-          kind: s.kind,
-          name: s.name,
-          callee: s.callee,
-          node: t.node(s.node),
-          args: s.args.map((a) => t.node(a)),
-          span: { start: s.start, end: s.end },
-        })),
-      };
-      for (const s of f.steps) byStep.set(s.node, flow);
-      byRoot.set(f.root, flow);
+  const STEP_KINDS = ["method", "path", "call", "try", "await"];
+
+  /**
+   * Flows over tree `t` from the wire form (see `src/host/mod.rs`): `u32`s, flow after flow,
+   * `root, subject, stepCount`, then `kind, node` per step. Names, callees, arguments and spans
+   * are read from the tree as `src/flow/mod.rs` defines them. Flow objects are built when first
+   * asked for: `byRoot(id)` and `byStep(id)` return the flow or undefined.
+   */
+  function indexFlows(t, source, wire) {
+    const words = wire ? new Uint32Array(wire instanceof ArrayBuffer ? wire : Buffer.from(wire, "base64").buffer) : new Uint32Array(0);
+    // Node id -> offset of its flow in `words` + 1 (0: none), for roots and for step nodes.
+    const rootAt = new Uint32Array(t.kind.length);
+    const stepAt = new Uint32Array(t.kind.length);
+    for (let i = 0; i < words.length; ) {
+      const at = i;
+      rootAt[words[i]] = at + 1;
+      const n = words[i + 2];
+      i += 3;
+      for (let s = 0; s < n; s++, i += 2) stepAt[words[i + 1]] = at + 1;
+    }
+    const built = new Map();
+    const kind = (name) => kindNames.indexOf(name);
+    const K = {
+      nameRef: kind("NameRef"),
+      argList: kind("ArgList"),
+      path: kind("Path"),
+      segment: kind("PathSegment"),
+      question: kind("Question"),
+      dot: kind("Dot"),
+    };
+    const firstChild = (id, k) => {
+      for (let c = id + 1; c < t.subtreeEnd[id]; c = t.subtreeEnd[c]) if (k === undefined || t.kind[c] === k) return c;
+      return -1;
+    };
+    const childNodes = (id) => {
+      const out = [];
+      if (id < 0) return out;
+      for (let c = id + 1; c < t.subtreeEnd[id]; c = t.subtreeEnd[c]) out.push(t.node(c));
+      return out;
+    };
+    const tokEnd = (i) => (i + 1 < t.tokStart.length ? t.tokStart[i + 1] : t.sourceLen);
+    // The full range of a node, from its first token (as `Tree::range`).
+    const startOf = (id) => t.tokStart[t.firstTok[id]];
+    const endOf = (id) => tokEnd(t.lastTok[id]);
+    const text = (start, end) => source.toString("utf8", start, end);
+    const step = (code, id) => {
+      const kindName = STEP_KINDS[code];
+      const node = t.node(id);
+      if (kindName === "method") {
+        const name = firstChild(id, K.nameRef);
+        const start = startOf(name);
+        const callee = text(start, endOf(name));
+        const args = childNodes(firstChild(id, K.argList));
+        return { kind: kindName, name: callee, callee, node, args, span: { start, end: endOf(id) } };
+      }
+      if (kindName === "path" || kindName === "call") {
+        const callee = firstChild(id);
+        const segment = firstChild(firstChild(callee, K.path), K.segment);
+        const name = firstChild(segment, K.nameRef);
+        const args = childNodes(firstChild(id, K.argList)).slice(1);
+        return {
+          kind: kindName,
+          name: text(startOf(name), endOf(name)),
+          callee: text(startOf(callee), endOf(callee)),
+          node,
+          args,
+          span: { start: startOf(id), end: endOf(id) },
+        };
+      }
+      // `x?` and `x.await`: the operator token comes after the input.
+      const name = kindName === "try" ? "?" : "await";
+      const want = kindName === "try" ? K.question : K.dot;
+      const input = firstChild(id);
+      let tok = t.lastTok[id];
+      while (tok > t.lastTok[input] && t.tokKind[tok] !== want) tok--;
+      return { kind: kindName, name, callee: name, node, args: [], span: { start: t.tokStart[tok], end: endOf(id) } };
+    };
+    const flowAt = (at) => {
+      if (at === 0) return undefined;
+      let flow = built.get(at);
+      if (flow) return flow;
+      const i = at - 1;
+      let steps = null;
+      flow = { node: t.node(words[i]) };
+      // The subject and the steps are built when a rule first reads them.
+      Object.defineProperty(flow, "subject", { enumerable: true, get: () => t.node(words[i + 1]) });
+      Object.defineProperty(flow, "steps", {
+        enumerable: true,
+        get() {
+          if (steps === null) {
+            steps = [];
+            for (let s = 0, j = i + 3; s < words[i + 2]; s++, j += 2) steps.push(step(words[j], words[j + 1]));
+          }
+          return steps;
+        },
+      });
+      built.set(at, flow);
       return flow;
-    });
-    return { list, byStep, byRoot };
+    };
+    return {
+      byRoot: (id) => flowAt(rootAt[id]),
+      byStep: (id) => flowAt(stepAt[id]),
+    };
   }
 
   class SyntaxNode {
@@ -629,7 +709,7 @@ async function worker() {
           if (!inner) break;
           n = inner;
         }
-        return flows.byStep.get(n.id) ?? null;
+        return flows.byStep(n.id) ?? null;
       },
       ofKind(kindName) {
         const t = tree();

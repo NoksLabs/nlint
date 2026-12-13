@@ -45,8 +45,9 @@ pub struct Location {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
     Type(String),
-    /// The first named type in an expression's type (outermost first; references and pointers
-    /// are looked through): its path (`alloc::vec::Vec`) and the location of its name.
+    /// The named type that an expression's type is (references and pointers are looked
+    /// through; for a generic type, the outer one): its path (`alloc::vec::Vec`) and the
+    /// location of its name. None for tuples, arrays, slices, closures and `impl`/`dyn` types.
     TypeDefinition {
         path: String,
         location: Location,
