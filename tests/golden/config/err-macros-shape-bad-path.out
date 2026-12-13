@@ -1,0 +1,1 @@
+error: `macros.json`: `serde_json::json!` is not a macro path (write it like `serde_json::json`, without `!`)

@@ -1,0 +1,11 @@
+{
+  "plugins": ["./plugins/m.ts"],
+  "macros": {
+    "logArgs": ["log::info", "tracing::debug"],
+    "json": ["serde_json::json"],
+    "message": ["objc2::msg_send"],
+    "stmts": ["defer"],
+    "holes": ["html"]
+  },
+  "rules": { "m/unwrap": "warn", "m/fields": "warn" }
+}

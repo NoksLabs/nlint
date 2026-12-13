@@ -11,7 +11,9 @@
 //! directory at or above the config directory whose `Cargo.toml` has `[workspace]`, else the
 //! config directory) the first time an enabled rule needs types. When types are off or not
 //! usable, or rust-analyzer stops during the run, type-aware rules are skipped with one note
-//! on stderr, which also counts type queries that timed out.
+//! on stderr, which also counts type queries that timed out. `--types-timeout N` waits up to
+//! N seconds for an answer (default 30) and 4N for the workspace to load (default 120).
+//! With `--fix`, type-aware rules run in every fix pass, on the text of that pass.
 //!
 //! Exit codes: 0 when no error-level diagnostics remain, 1 when some do, 2 on usage, config or
 //! I/O errors, when the plugin host crashed, hung or failed a call, and with `--require-types`
@@ -29,6 +31,7 @@ use crate::engine::{Registry, Reported, Severity};
 pub const USAGE: &str = "\
 Usage: nlint check [PATHS...] [--fix] [--format text|json] [--config FILE] [--node PATH]
                    [--types rust-analyzer|none] [--rust-analyzer PATH] [--require-types]
+                   [--types-timeout SECONDS]
        nlint fix   [PATHS...] (same options)
 ";
 
@@ -69,6 +72,8 @@ pub struct Options {
     pub rust_analyzer: Option<String>,
     /// `--require-types`: fail when type-aware rules would be skipped.
     pub require_types: bool,
+    /// `--types-timeout`: seconds to wait for a type answer (4 times that for loading).
+    pub types_timeout: Option<u64>,
 }
 
 pub fn parse_args(args: &[String], fix: bool) -> Result<Options, String> {
@@ -81,6 +86,7 @@ pub fn parse_args(args: &[String], fix: bool) -> Result<Options, String> {
         types: None,
         rust_analyzer: None,
         require_types: false,
+        types_timeout: None,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -118,6 +124,12 @@ pub fn parse_args(args: &[String], fix: bool) -> Result<Options, String> {
             }
             "--rust-analyzer" => o.rust_analyzer = Some(value("--rust-analyzer")?),
             "--require-types" => o.require_types = true,
+            "--types-timeout" => {
+                let v = value("--types-timeout")?;
+                o.types_timeout = Some(v.parse().ok().filter(|&n: &u64| n > 0).ok_or(
+                    "`--types-timeout` needs a number of seconds (1 or more)".to_string(),
+                )?);
+            }
             "--" => o.paths.extend(it.by_ref().cloned()),
             f if f.starts_with('-') && f != "-" => return Err(format!("unknown option `{a}`")),
             _ => o.paths.push(a.clone()),
@@ -168,6 +180,18 @@ fn write_all(w: &mut impl std::io::Write, text: &str) -> std::io::Result<()> {
 
 /// Runs a check in `cwd`, writing the report to `out` and errors to `err`.
 pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8 {
+    run_with(opts, cwd, out, err, None)
+}
+
+/// [`run`] with the type session `types` instead of the one the options and config pick (the
+/// golden tests pass a fake backend).
+pub fn run_with(
+    opts: &Options,
+    cwd: &Path,
+    out: &mut String,
+    err: &mut String,
+    types: Option<plugins::Types>,
+) -> u8 {
     let (config, base) = match find_config(opts, cwd) {
         Ok(c) => c,
         Err(e) => {
@@ -194,7 +218,7 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
         }
     };
     let (registry, mut plugin_host) = (loaded.registry, loaded.plugins);
-    let mut types = types_session(opts, &config, &base, cwd);
+    let mut types = types.unwrap_or_else(|| types_session(opts, &config, &base, cwd));
     let mut io_error = false;
 
     let mut files = Vec::new();
@@ -272,30 +296,30 @@ pub fn run(opts: &Options, cwd: &Path, out: &mut String, err: &mut String) -> u8
         };
         let p = plugin_host.as_mut();
         if opts.fix {
-            let mut r = plugins::lint_and_fix(p, target, &source, &registry, &settings, &mut types);
+            let r = plugins::lint_and_fix(p, target, &source, &registry, &settings, &mut types);
             if let Some(why) = &r.rejected {
                 err.push_str(&format!("nlint: {shown}: {why}\n"));
             }
-            if r.source != source {
-                if let Err(e) = fs::write(file, &r.source) {
-                    err.push_str(&format!("nlint: cannot write {shown}: {e}\n"));
-                    io_error = true;
-                    continue;
-                }
+            let changed = r.source != source;
+            let written = if changed {
+                fs::write(file, &r.source)
+            } else {
+                Ok(())
+            };
+            // The type backend had the text of the last pass; from here on it reads the disk.
+            types.done(file);
+            if let Err(e) = written {
+                err.push_str(&format!("nlint: cannot write {shown}: {e}\n"));
+                io_error = true;
+                continue;
+            }
+            if changed {
                 fixed += r.fixes_applied;
-                // Type-aware rules ran only on the old text (the backend reads the disk);
-                // lint the written text once more so that their diagnostics are current.
-                if types.started() {
-                    let p = plugin_host.as_mut();
-                    let prefetch = std::mem::replace(&mut types.prefetch, true);
-                    r.diagnostics =
-                        plugins::lint(p, target, &r.source, &registry, &settings, &mut types);
-                    types.prefetch = prefetch;
-                }
             }
             results.push((shown, r.source, r.diagnostics));
         } else {
             let diags = plugins::lint(p, target, &source, &registry, &settings, &mut types);
+            types.done(file);
             results.push((shown, source, diags));
         }
     }
@@ -363,10 +387,15 @@ fn types_session(opts: &Options, config: &Config, base: &Path, cwd: &Path) -> pl
         );
     }
     let root = workspace_root(base);
-    let ra = crate::types::Options {
+    let mut ra = crate::types::Options {
         binary: opts.rust_analyzer.as_ref().map(|p| cwd.join(p)),
         ..crate::types::Options::default()
     };
+    if let Some(secs) = opts.types_timeout {
+        // The defaults (30 s per answer, 120 s to load) have the same ratio.
+        ra.request_timeout = std::time::Duration::from_secs(secs);
+        ra.ready_timeout = std::time::Duration::from_secs(secs.saturating_mul(4));
+    }
     plugins::Types::lazy(move || Box::new(crate::types::RustAnalyzer::start(&root, &ra)))
 }
 

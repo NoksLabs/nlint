@@ -1,0 +1,13 @@
+rules:
+  local/expect group=plugin fixable=fix types=true default=off
+report:
+fixed 2 problems
+types:
+  src/lib.rs: prefetch [typeOf 9..19, typeOf 9..10]
+  src/lib.rs: typeOf 9..19 -> Type("Fake<`o.unwrap()`>")
+  src/lib.rs: typeOf 9..10 -> Type("Fake<`o`>")
+  src/lib.rs: prefetch [typeOf 9..28]
+  src/lib.rs: typeOf 9..28 -> Type("Fake<`o.expect(\"present\")`>")
+=== src/lib.rs after fix
+fn f() { o.expect("present").expect("present"); }
+host process: exited

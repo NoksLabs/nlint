@@ -1,0 +1,11 @@
+{
+  "macros": {
+    "exprArgs": ["anyhow::bail", "log::info"],
+    "logArgs": ["log::info", "tracing::debug"],
+    "json": ["serde_json::json"],
+    "message": ["objc2::msg_send"],
+    "items": ["thread_local"],
+    "stmts": ["defer"],
+    "holes": ["html"]
+  }
+}

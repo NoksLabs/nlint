@@ -11,7 +11,10 @@
 //!   No request is sent before that, so no early `null` is ever taken as an answer. A status
 //!   with `quiescent: false` after that (a workspace reload) is waited for again, with a fresh
 //!   timeout, before the next request.
-//!   `health: "error"` means degraded.
+//!   `health: "error"` at that first quiescent status means degraded. Health is not read
+//!   again: a reload that fails (a manifest broken during the run) keeps the workspace loaded
+//!   before (`reload.rs`, `switch_workspaces`), rust-analyzer keeps answering from it, and so
+//!   nlint keeps using it.
 //! - Queries: `TypeOf` is a hover over a range, accepted only when the hover's range is the
 //!   requested range (otherwise it describes an enclosing expression). `TypeDefinition` is the
 //!   first "go to type" hover action of the same hover (rust-analyzer's `HoverAction::GoToType`,
@@ -20,11 +23,15 @@
 //!   tuple, array, slice or closure that contains it). `Definition` and
 //!   `Implementations` are the standard requests; `Implements` asks
 //!   `rust-analyzer/evaluatePredicate` for `<TypeOf>: <trait path>` at the start of the span,
-//!   and asks once more without the default allocator argument (`, Global`) when the first
-//!   answer is `invalid`. Requests are pipelined, retried up to three times on
+//!   with every elided lifetime bound by a `for<...>` binder (`&str` becomes
+//!   `for<'n0> &'n0 str`, which rust-analyzer accepts where `&str` is invalid), and asks once
+//!   more without the default type arguments (`, Global` and `, RandomState`, which are not in
+//!   scope) when the first answer is `invalid`. Requests are pipelined, retried up to three times on
 //!   content-modified or cancelled errors, and cached per run by `(file, content hash, query)`.
-//! - Files are opened with `didOpen` for their queries and closed with `didClose` when the
-//!   engine is done with them, so the server does not keep every buffer of the run.
+//! - Files are opened with `didOpen` with the engine's text ([`TypeBackend::open`], before every
+//!   lint pass), changed with `didChange` when a fix pass changed the text, and closed with
+//!   `didClose` when the engine is done with them (after `nlint fix` wrote them), so answers
+//!   are about the text being linted and the server does not keep every buffer of the run.
 //! - A server that exits during the run (its output closes or a write fails) reports itself
 //!   [`Readiness::Unavailable`] from then on. Requests that get no answer within the request
 //!   timeout are answered as unknown and counted ([`TypeBackend::timed_out`]); a batch that
@@ -132,7 +139,7 @@ struct Pending {
     method: &'static str,
     params: Value,
     attempts: u32,
-    /// The predicate was re-sent without `, Global`.
+    /// The predicate was re-sent without `, Global` and `, RandomState`.
     stripped: bool,
     /// A type hover re-sent as a position hover over the last token of a path, which
     /// rust-analyzer maps through macro expansions (a ranged hover it does not).
@@ -210,9 +217,15 @@ impl TypeBackend for RustAnalyzer {
         }
     }
 
+    fn open(&mut self, file: &Path, text: &str) {
+        if let Some(server) = self.usable() {
+            server.open(file, text);
+        }
+    }
+
     fn prefetch(&mut self, file: &Path, queries: &[Query]) {
         if let Some(server) = self.usable() {
-            server.prefetch(file, queries, true);
+            server.prefetch(file, queries);
         }
     }
 
@@ -220,7 +233,7 @@ impl TypeBackend for RustAnalyzer {
         let Some(server) = self.usable() else {
             return Answer::Unknown;
         };
-        server.prefetch(file, std::slice::from_ref(query), false);
+        server.prefetch(file, std::slice::from_ref(query));
         server.cached(file, query).unwrap_or(Answer::Unknown)
     }
 
@@ -551,33 +564,37 @@ impl Server {
         Ok(self.ready.clone().unwrap_or(Readiness::Loading))
     }
 
-    /// Loads `file` (re-reading it if `reload`), and tells the server about new content.
-    fn load(&mut self, file: &Path, reload: bool) -> Option<PathBuf> {
+    /// Makes `text` the contents of `file` for the following requests: `didOpen` the first
+    /// time, `didChange` when the text differs from what was sent last, nothing otherwise.
+    /// rust-analyzer then answers about this text, not the file on disk
+    /// (`handlers/notification.rs`, `handle_did_open_text_document` and
+    /// `handle_did_change_text_document`).
+    fn open(&mut self, file: &Path, text: &str) {
         let path = normalize(file);
-        if !reload && self.files.get(&path).is_some_and(|f| f.version.is_some()) {
-            return Some(path);
-        }
-        let text = std::fs::read_to_string(&path).ok()?;
-        let hash = hash_text(&text);
+        let hash = hash_text(text);
         let uri = path_to_uri(&path);
         let previous = self
             .files
             .get(&path)
             .and_then(|f| f.version.map(|v| (v, f.hash)));
+        let version = match previous {
+            Some((_, h)) if h == hash => return,
+            Some((v, _)) => v + 1,
+            None => 1,
+        };
         let sent = match previous {
-            Some((_, h)) if h == hash => Ok(()),
-            Some((v, _)) => {
+            Some(_) => {
                 let params = Value::object([
                     (
                         "textDocument",
                         Value::object([
                             ("uri", Value::from(uri.as_str())),
-                            ("version", Value::Int(v + 1)),
+                            ("version", Value::Int(version)),
                         ]),
                     ),
                     (
                         "contentChanges",
-                        Value::Array(vec![Value::object([("text", Value::from(text.as_str()))])]),
+                        Value::Array(vec![Value::object([("text", Value::from(text))])]),
                     ),
                 ]);
                 self.conn.notify("textDocument/didChange", params)
@@ -589,7 +606,7 @@ impl Server {
                         ("uri", Value::from(uri.as_str())),
                         ("languageId", Value::from("rust")),
                         ("version", Value::Int(1)),
-                        ("text", Value::from(text.as_str())),
+                        ("text", Value::from(text)),
                     ]),
                 )]);
                 self.conn.notify("textDocument/didOpen", params)
@@ -597,34 +614,30 @@ impl Server {
         };
         if let Err(e) = sent {
             self.lose(format!("the connection closed ({e})"));
-            return None;
+            return;
         }
-        let version = match previous {
-            Some((v, h)) if h == hash => v,
-            Some((v, _)) => v + 1,
-            None => 1,
-        };
-        let index = LineIndex::new(&text);
+        let index = LineIndex::new(text);
         self.files.insert(
-            path.clone(),
+            path,
             FileState {
-                text,
+                text: text.to_string(),
                 hash,
                 index,
                 version: Some(version),
             },
         );
-        Some(path)
     }
 
-    /// Sends `didClose` for `file` if it is open. Its cached answers stay; a later query
-    /// opens it again.
+    /// Sends `didClose` for `file` if it is open, and forgets its text: rust-analyzer reads the
+    /// file from disk again (`handle_did_close_text_document`), which matters after `nlint fix`
+    /// wrote it, and so does nlint when a later answer points into it. Cached answers stay,
+    /// keyed by the text's hash.
     fn close_file(&mut self, file: &Path) {
         let path = normalize(file);
-        let Some(state) = self.files.get_mut(&path) else {
+        let Some(state) = self.files.remove(&path) else {
             return;
         };
-        if state.version.take().is_none() || self.lost.is_some() {
+        if state.version.is_none() || self.lost.is_some() {
             return;
         }
         let params = Value::object([(
@@ -648,11 +661,11 @@ impl Server {
         self.cache.get(&(path, hash, query.clone())).cloned()
     }
 
-    fn prefetch(&mut self, file: &Path, queries: &[Query], reload: bool) {
-        let Some(path) = self.load(file, reload) else {
-            return;
-        };
-        let Some(state) = self.files.get(&path) else {
+    /// Asks `queries` about the text given to [`Server::open`]; nothing when `file` is not
+    /// open.
+    fn prefetch(&mut self, file: &Path, queries: &[Query]) {
+        let path = normalize(file);
+        let Some(state) = self.files.get(&path).filter(|f| f.version.is_some()) else {
             return;
         };
         let hash = state.hash;
@@ -685,7 +698,8 @@ impl Server {
                 Some(Answer::Type(ty)) if self.predicate_supported => {
                     let mut p = self.request_for(&path, key(q));
                     if let Value::Object(members) = &mut p.params {
-                        members.push(("text".to_string(), format!("{ty}: {trait_path}").into()));
+                        let text = format!("{}: {trait_path}", bind_lifetimes(ty));
+                        members.push(("text".to_string(), text.into()));
                     }
                     batch.push(p);
                 }
@@ -879,10 +893,11 @@ impl Server {
                     && !p.stripped
                     && v.get("status").and_then(Value::as_str) == Some("invalid") =>
             {
-                // `Vec<u8, Global>: Clone` is invalid because `Global` is not in scope; the
-                // type without the default allocator argument means the same.
+                // `Vec<u8, Global>: Clone` is invalid because `Global` is not in scope (and
+                // `RandomState` for a `HashMap`); the type without the default arguments
+                // means the same.
                 let text = p.params.get("text").and_then(Value::as_str);
-                match text.and_then(strip_global) {
+                match text.and_then(strip_defaults) {
                     Some(t) => {
                         if let Value::Object(members) = &mut p.params {
                             members.retain(|(k, _)| k != "text");
@@ -1074,11 +1089,60 @@ impl Server {
     }
 }
 
-/// The predicate without the default allocator argument (`Vec<u8, Global>` -> `Vec<u8>`), or
-/// `None` when it has none.
-fn strip_global(text: &str) -> Option<String> {
-    text.contains(", Global>")
-        .then(|| text.replace(", Global>", ">"))
+/// The predicate without the default allocator and hasher arguments (`Vec<u8, Global>` ->
+/// `Vec<u8>`, `HashMap<K, V, RandomState, Global>` -> `HashMap<K, V>`), or `None` when it has
+/// none. rust-analyzer displays them, but they are not in scope where the predicate is
+/// resolved.
+fn strip_defaults(text: &str) -> Option<String> {
+    let mut out = text.to_string();
+    loop {
+        let next = out.replace(", Global>", ">").replace(", RandomState>", ">");
+        if next == out {
+            break;
+        }
+        out = next;
+    }
+    (out != text).then_some(out)
+}
+
+/// `ty` with every elided lifetime named and bound: `&str` -> `for<'n0> &'n0 str`,
+/// `Iter<'_, u8>` -> `for<'n0> Iter<'n0, u8>`. rust-analyzer displays lifetimes elided (even
+/// named ones), but rejects an elided lifetime in a where-clause predicate as invalid type
+/// syntax, while a higher-ranked one holds. Trait solving ignores lifetimes, so the answer
+/// is the same (`where_predicate_must_hold`, `crates/hir-ty/src/traits.rs:175-248`, holds
+/// modulo regions).
+fn bind_lifetimes(ty: &str) -> String {
+    let mut body = String::with_capacity(ty.len() + 8);
+    let mut k = 0usize;
+    let mut chars = ty.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '&' if chars.peek() != Some(&'\'') => {
+                body.push_str(&format!("&'n{k} "));
+                k += 1;
+            }
+            '\'' if chars.peek() == Some(&'_') => {
+                let mut ahead = chars.clone();
+                ahead.next();
+                if ahead
+                    .peek()
+                    .is_some_and(|&n| n.is_alphanumeric() || n == '_')
+                {
+                    body.push(c);
+                } else {
+                    chars.next();
+                    body.push_str(&format!("'n{k}"));
+                    k += 1;
+                }
+            }
+            _ => body.push(c),
+        }
+    }
+    if k == 0 {
+        return body;
+    }
+    let names: Vec<String> = (0..k).map(|i| format!("'n{i}")).collect();
+    format!("for<{}> {body}", names.join(", "))
 }
 
 /// The type of `name` from a position hover over a binding: the first line `let x: T`,

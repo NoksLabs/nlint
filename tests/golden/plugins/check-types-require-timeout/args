@@ -1,0 +1,1 @@
+check --require-types --fake-types --fake-timeouts-after 3

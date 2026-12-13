@@ -22,3 +22,15 @@ tuple, array or closure that contains a `Task`.
 only when the input of `map` is an `Option` (by `ctx.types.definition`), in the method and the path spelling and
 inside `assert!`; not for a slice iterator, a user type with its own `map`, nor inside `vec![...]` where the input
 is not a single name.
+`implements` checks `ctx.types.implements` for `Clone` on the argument of each `check(...)` call: references
+and elided lifetimes (`&str`, `&mut Vec<u8>`, `Iter<'_, u8>`), a named lifetime, `HashMap` (whose displayed
+`RandomState` is not in scope), a type the file does not import (`Duration`) and a closure, which stay
+`invalid`.
+`fix-passes` checks that type-aware fixes land in one `nlint fix` run: in `o.unwrap().unwrap()` the two fixes
+overlap, so the outer one is made in the second pass, where rust-analyzer must answer about the text of that
+pass, not the file on disk.
+`sorted-targets` checks `ctx.types.definition` inside `assert!` arguments, where the answer comes from a
+position hover whose go-to-type targets rust-analyzer sorts by path: the crate is named `abc`, so `abc::Task`
+comes before `core::option::Option` for an `Option<Task>`, and the target must still be the outer type
+(`core::option::Option`), not the first one listed. For `Option<other::Option>` both targets are named
+`Option`, which is ambiguous there, so there is no definition.

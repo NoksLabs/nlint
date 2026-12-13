@@ -1,0 +1,20 @@
+$ nlint check
+src/lib.rs:2:5: warning[local/target]: target `"db"`
+src/lib.rs:2:43: warning[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+src/lib.rs:3:5: warning[local/field]: user id `y.map(|v| v + 1).unwrap()`
+src/lib.rs:3:37: warning[nlint/flow-demo-map-unwrap]: `map` followed by `unwrap` (flow demo rule)
+src/lib.rs:3:52: warning[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+src/lib.rs:4:13: warning[local/id]: id is `x.unwrap()`
+src/lib.rs:4:13: warning[local/null]: null in `"tags"`
+src/lib.rs:4:29: warning[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+src/lib.rs:4:50: warning[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+src/lib.rs:5:17: warning[local/frame]: frame `x.unwrap()` on `view`
+src/lib.rs:5:45: warning[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+src/lib.rs:6:16: warning[local/hole]: hole `x.unwrap()`
+src/lib.rs:6:31: warning[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+src/lib.rs:7:24: warning[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+src/lib.rs:8:33: warning[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+src/lib.rs:12:5: warning[local/tl]: thread local
+src/lib.rs:12:27: warning[nlint/unwrap-used]: `unwrap` panics on `None` or `Err`; handle the case or use `expect` with a reason
+17 problems (0 errors, 17 warnings)
+exit: 0

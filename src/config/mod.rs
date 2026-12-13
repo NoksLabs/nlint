@@ -8,7 +8,7 @@
 //!   "overrides": [{ "files": ["tests/**"], "rules": { "nlint/unwrap-used": "off" } }],
 //!   "ignore": ["generated/", "*.pb.rs"],
 //!   "patterns": [{ "id": "local/no-unwrap", "pattern": "$X.unwrap()", "message": "..." }],
-//!   "macros": { "exprArgs": ["log::info", "tracing::debug"] }
+//!   "macros": { "logArgs": ["log::info", "tracing::debug"], "json": ["serde_json::json"] }
 //! }
 //! ```
 //!
@@ -17,9 +17,10 @@
 //! Globs are relative to the directory of the config file (see [`glob`]).
 //! `types` is `"rust-analyzer"` or `"none"` (the default); `nlint check --types` overrides it.
 //! `patterns` holds pattern rules
-//! (see [`patterns`]). `macros.exprArgs` lists macros whose arguments are parsed as expressions,
-//! like `format!`'s, so that rules, patterns, flows and plugins see inside them (see
-//! [`MacroPaths`]). Unknown keys are errors.
+//! (see [`patterns`]). `macros` lists macros by body shape (`exprArgs`, `logArgs`, `json`,
+//! `message`, `items`, `stmts`, `holes`: [`crate::syntax::Shape::CONFIG`]), whose bodies are
+//! parsed so that rules, patterns, flows and plugins see inside them (see [`MacroPaths`]).
+//! Unknown keys are errors.
 
 pub mod glob;
 pub mod patterns;
@@ -68,7 +69,7 @@ pub struct Config {
     pub ignore: Vec<Glob>,
     /// Pattern rules, in config order.
     pub patterns: Vec<Arc<PatternRule>>,
-    /// `macros.exprArgs`: macros overlaid on top of the std list.
+    /// `macros`: macros overlaid on top of the std list, by body shape.
     pub macros: Arc<MacroPaths>,
 }
 
@@ -139,23 +140,23 @@ pub fn parse(src: &str) -> Result<Config, String> {
     Ok(config)
 }
 
-/// `{"exprArgs": ["log::info", ...]}`.
+/// `{"exprArgs": ["anyhow::bail", ...], "json": ["serde_json::json"], ...}`: one key per
+/// shape of [`crate::syntax::Shape::CONFIG`]. A path may appear under several keys.
 fn macros(v: &Value) -> Result<MacroPaths, String> {
     let Value::Object(members) = v else {
         return Err("`macros`: expected an object".to_string());
     };
     let mut out = MacroPaths::default();
     for (k, mv) in members {
-        match k.as_str() {
-            "exprArgs" => {
-                let Value::Array(items) = mv else {
-                    return Err("`macros.exprArgs`: expected an array of strings".to_string());
-                };
-                let paths = strings(&Value::Array(items.clone()), "macros.exprArgs")?;
-                out = MacroPaths::parse(&paths).map_err(|e| format!("`macros.exprArgs`: {e}"))?;
-            }
-            other => return Err(format!("`macros`: unknown key `{other}`")),
+        let Some(&(_, shape)) = crate::syntax::Shape::CONFIG.iter().find(|(n, _)| *n == k) else {
+            return Err(format!("`macros`: unknown key `{k}`"));
+        };
+        if !matches!(mv, Value::Array(_)) {
+            return Err(format!("`macros.{k}`: expected an array of strings"));
         }
+        let paths = strings(mv, &format!("macros.{k}"))?;
+        out.add(shape, &paths)
+            .map_err(|e| format!("`macros.{k}`: {e}"))?;
     }
     Ok(out)
 }

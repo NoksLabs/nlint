@@ -166,7 +166,7 @@ pub struct Settings {
     pub severities: HashMap<String, Severity>,
     /// Options by rule name, from `["warn", options]` settings.
     pub options: HashMap<String, crate::json::Value>,
-    /// `macros.exprArgs` from `nlint.json`: overlaid like the std macros.
+    /// `macros` from `nlint.json` (by body shape): overlaid like the std macros.
     pub macros: std::sync::Arc<crate::syntax::MacroPaths>,
 }
 

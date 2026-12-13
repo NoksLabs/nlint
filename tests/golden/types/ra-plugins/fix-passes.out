@@ -1,0 +1,9 @@
+$ nlint fix
+fixed 2 problems
+exit: 0
+=== src/lib.rs after fix
+pub fn f(o: Option<Option<u8>>, r: Result<u8, ()>) -> u8 {
+    let a = o.expect("present").expect("present");
+    let b = r.unwrap();
+    a + b
+}

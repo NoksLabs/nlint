@@ -1,0 +1,15 @@
+$ nlint check --require-types
+src/a.rs:2:5: warning[t/type-of-call]: call of type Fake<`f()`>
+src/a.rs:3:5: warning[t/type-of-call]: call of type Fake<`g()`>
+src/b.rs:2:5: warning[t/type-of-call]: call of type Fake<`f()`>
+3 problems (0 errors, 3 warnings)
+stderr: nlint: note: 1 type-aware rule skipped: the type backend stopped while linting src/b.rs: the dev backend did not answer in time; 1 type query timed out and was answered as unknown
+stderr: nlint: error: --require-types: type-aware rules could not run
+exit: 2
+types:
+  src/a.rs: prefetch [typeOf 13..16, typeOf 22..25]
+  src/a.rs: typeOf 13..16 -> Type("Fake<`f()`>")
+  src/a.rs: typeOf 22..25 -> Type("Fake<`g()`>")
+  src/b.rs: prefetch [typeOf 13..16, typeOf 22..25]
+  src/b.rs: typeOf 13..16 -> Type("Fake<`f()`>")
+  src/b.rs: typeOf 22..25 -> Unknown (timed out)

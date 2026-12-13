@@ -1,0 +1,6 @@
+$ nlint check
+src/lib.rs:9:13: warning[defs/receiver]: Option<Task>: core::option::Option
+src/lib.rs:10:13: warning[defs/receiver]: Option<Option>: no definition
+src/lib.rs:11:13: warning[defs/receiver]: Option<Task>: core::option::Option
+3 problems (0 errors, 3 warnings)
+exit: 0

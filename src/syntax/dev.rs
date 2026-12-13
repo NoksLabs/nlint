@@ -21,13 +21,21 @@
 //!
 //! The edition is `--edition`, else the nearest `Cargo.toml` (corpus mode), else a first line
 //! `// 2015` or `//@ edition: 2015` (golden mode, as in rust-analyzer's tests), else 2024.
+//!
+//! In golden and dump mode a first line `//@ macros: logArgs=info,tracing::debug json=json`
+//! configures macros as `"macros"` in `nlint.json` does: space-separated `key=path,path` groups,
+//! keys from [`Shape::CONFIG`]. Such a file uses the latest edition. A bad header fails the case
+//! (golden) or exits with 2 (dump).
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::{Edition, Kind, NodeId, NodeIndex, Tree, dump, edition_for_file, lexer, parse};
+use super::{
+    Edition, Kind, MacroPaths, NodeId, NodeIndex, Shape, Tree, dump, edition_for_file, lexer,
+    parse, parse_with,
+};
 
 pub fn run(args: &[String]) -> u8 {
     let mut opts = Options::default();
@@ -98,7 +106,14 @@ fn run_dump(path: &Path, opts: &Options) -> u8 {
         print!("{}", dump::tokens(&text, &lexer::lex(&text, edition)));
         return 0;
     }
-    let parse = parse(text, edition);
+    let macros = match macros_from_header(&text) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("nlint: {}: {e}", path.display());
+            return 2;
+        }
+    };
+    let parse = parse_with(text, edition, &macros);
     if opts.overlay {
         print!("{}", dump::tree_with_overlay(&parse));
     } else {
@@ -115,6 +130,30 @@ fn edition_from_header(text: &str) -> Edition {
         .or_else(|| first.strip_prefix("// "))
         .map(|rest| rest.get(..4).unwrap_or(rest));
     year.and_then(Edition::from_year).unwrap_or(Edition::LATEST)
+}
+
+/// The macros of a first line `//@ macros: key=path,path key=path` (see the module docs).
+/// Empty when there is no such line.
+fn macros_from_header(text: &str) -> Result<MacroPaths, String> {
+    let mut out = MacroPaths::default();
+    let first = text.lines().next().unwrap_or("");
+    let Some(rest) = first.strip_prefix("//@ macros:") else {
+        return Ok(out);
+    };
+    for group in rest.split_whitespace() {
+        let Some((key, paths)) = group.split_once('=') else {
+            return Err(format!(
+                "`//@ macros:`: expected `key=path,path`, found `{group}`"
+            ));
+        };
+        let Some(&(_, shape)) = Shape::CONFIG.iter().find(|(k, _)| *k == key) else {
+            return Err(format!("`//@ macros:`: unknown key `{key}`"));
+        };
+        let paths: Vec<String> = paths.split(',').map(str::to_string).collect();
+        out.add(shape, &paths)
+            .map_err(|e| format!("`//@ macros:` `{key}`: {e}"))?;
+    }
+    Ok(out)
 }
 
 fn collect_rs_files(root: &Path, out: &mut Vec<PathBuf>) {
@@ -339,7 +378,14 @@ fn run_golden(dir: &Path, bless: bool) -> u8 {
         let actual = if is_lexer {
             dump::tokens(&text, &lexer::lex(&text, edition))
         } else {
-            let parse = parse(text, edition);
+            let macros = match macros_from_header(&text) {
+                Ok(m) => m,
+                Err(e) => {
+                    suite.mismatched.push(format!("{}: {e}", rel.display()));
+                    continue;
+                }
+            };
+            let parse = parse_with(text, edition, &macros);
             if let Err(msg) = parse.tree.validate() {
                 suite
                     .mismatched

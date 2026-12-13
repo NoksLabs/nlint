@@ -1,0 +1,3 @@
+$ nlint check --types-timeout soon
+usage error: `--types-timeout` needs a number of seconds (1 or more)
+exit: 2

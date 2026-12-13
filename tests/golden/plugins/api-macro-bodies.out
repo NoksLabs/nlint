@@ -1,0 +1,22 @@
+$ nlint check
+src/lib.rs:2:16: warning[m/fields]: RecordExprField: NameRef`target` Literal`"db"`
+src/lib.rs:2:41: warning[m/unwrap]: unwrap in `log::info!`: `x.unwrap()` 77..87
+src/lib.rs:3:25: warning[m/fields]: FormatArgsArg: Name`user.id` MethodCallExpr`y.map(|v| v + 1).unwrap()`
+src/lib.rs:3:35: warning[m/unwrap]: unwrap in `tracing::debug!`: `y.map(|v| v + 1).unwrap()` 124..149
+src/lib.rs:4:21: warning[m/fields]: RecordExprField: Literal`"id"` MethodCallExpr`x.unwrap()`
+src/lib.rs:4:27: warning[m/unwrap]: unwrap in `json!`: `x.unwrap()` 186..196
+src/lib.rs:4:39: warning[m/fields]: RecordExprField: Literal`"tags"` ArrayExpr`[y.unwrap(), null]`
+src/lib.rs:4:48: warning[m/unwrap]: unwrap in `json!`: `y.unwrap()` 207..217
+src/lib.rs:5:33: warning[m/fields]: RecordExprField: NameRef`setFrame` MethodCallExpr`x.unwrap()`
+src/lib.rs:5:43: warning[m/unwrap]: unwrap in `msg_send!`: `x.unwrap()` 271..281
+src/lib.rs:5:55: warning[m/fields]: RecordExprField: NameRef`display` Literal`true`
+src/lib.rs:6:27: warning[m/fields]: BlockExpr: StmtList`{ x.unwrap() }`
+src/lib.rs:6:29: warning[m/unwrap]: unwrap in `html!`: `x.unwrap()` 327..337
+src/lib.rs:7:14: warning[m/fields]: LetStmt: IdentPat`g` MethodCallExpr`y.unwrap()`
+src/lib.rs:7:22: warning[m/unwrap]: unwrap in `defer!`: `y.unwrap()` 368..378
+src/lib.rs:8:26: warning[m/fields]: RecordExprField: Literal`"a"` MethodCallExpr`y.unwrap()`
+src/lib.rs:8:31: warning[m/unwrap]: unwrap in `json!`: `y.unwrap()` 420..430
+src/lib.rs:12:5: warning[m/fields]: Static: Name`A` PathType`u8` MethodCallExpr`make().unwrap()`
+src/lib.rs:12:20: warning[m/unwrap]: unwrap in `thread_local!`: `make().unwrap()` 511..526
+19 problems (0 errors, 19 warnings)
+exit: 0

@@ -63,10 +63,14 @@ pub trait TypeBackend {
     /// Whether answers can be trusted. Asked when the backend starts and again after each
     /// file, so a backend that stops during the run must say so here.
     fn readiness(&mut self) -> Readiness;
+    /// The text of `file` that the following `prefetch` and `query` calls are about. Called
+    /// before every lint pass, so during `nlint fix` answers are about the text being fixed.
+    fn open(&mut self, _file: &Path, _text: &str) {}
     /// Sends `queries` ahead of time so that later [`TypeBackend::query`] calls hit a cache.
     fn prefetch(&mut self, file: &Path, queries: &[Query]);
     fn query(&mut self, file: &Path, query: &Query) -> Answer;
-    /// No more queries about `file` are expected for now (a later query may open it again).
+    /// No more queries about `file` are expected for now: forget the text given to
+    /// [`TypeBackend::open`] (a later `open` gives it again).
     fn done(&mut self, _file: &Path) {}
     /// How many queries were answered as unknown because the backend did not answer in time.
     fn timed_out(&self) -> usize {

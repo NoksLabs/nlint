@@ -676,16 +676,28 @@ fn closure_expr(p: &mut Parser<'_>) -> CompletedMarker {
 // }
 fn if_expr(p: &mut Parser<'_>) -> CompletedMarker {
     assert!(p.at(T![if]));
+    // Differs from rust-analyzer, which recurses for the `IF_EXPR` after `else`: here an
+    // `else if` chain is parsed in a loop, with one link marker (`Parser::start_link`) per
+    // `else if`, so a long chain uses no native stack per arm. The events are upstream's.
     let m = p.start();
-    p.bump(T![if]);
-    expr_no_struct(p);
-    block_expr(p);
-    if p.eat(T![else]) {
-        if p.at(T![if]) {
-            if_expr(p);
-        } else {
+    // The `else if` links; empty (no allocation) for a plain `if` or `if`/`else`.
+    let mut links: Vec<Marker> = Vec::new();
+    loop {
+        p.bump(T![if]);
+        expr_no_struct(p);
+        block_expr(p);
+        if p.eat(T![else]) {
+            if p.at(T![if]) {
+                links.push(p.start_link());
+                continue;
+            }
             block_expr(p);
         }
+        break;
+    }
+    // Innermost first, as the recursion would complete them.
+    while let Some(link) = links.pop() {
+        link.complete(p, IF_EXPR);
     }
     m.complete(p, IF_EXPR)
 }
