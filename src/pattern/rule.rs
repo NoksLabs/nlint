@@ -13,7 +13,7 @@
 //! root's parent is its macro call, and a macro call's children include its overlay root.
 
 use super::Pattern;
-use super::matcher::{Doc, Env, Match, NodeRef, match_pattern};
+use super::matcher::{Capture, Doc, Env, Match, NodeRef, match_pattern};
 use crate::config::Glob;
 use crate::engine::Severity;
 use crate::syntax::{Kind, NodeIndex};
@@ -62,13 +62,18 @@ impl RuleObj {
     /// Every node of the main tree and the overlay that matches, main tree first.
     pub fn find_all(&self, doc: &Doc<'_>, index: &NodeIndex) -> Vec<Match> {
         let mut out = Vec::new();
+        let mut env = Env::new();
         for node in doc.nodes_of_kind(self.candidate_kind(), index) {
-            let mut env = Env::new();
+            env.clear();
             if self.matches(doc, node, &mut env) {
-                out.push(Match {
-                    node,
-                    captures: env,
-                });
+                let captures = env
+                    .drain(..)
+                    .map(|(name, bound)| {
+                        let elements = bound.elements().to_vec();
+                        (name.to_string(), Capture { elements })
+                    })
+                    .collect();
+                out.push(Match { node, captures });
             }
         }
         out.sort_by_key(|m| {
@@ -79,7 +84,7 @@ impl RuleObj {
     }
 
     /// Whether `node` matches; on success the bindings are left in `env`.
-    pub(crate) fn matches(&self, doc: &Doc<'_>, node: NodeRef, env: &mut Env) -> bool {
+    pub(crate) fn matches<'r>(&'r self, doc: &Doc<'_>, node: NodeRef, env: &mut Env<'r>) -> bool {
         let mark = env.len();
         let ok = self.kind.is_none_or(|k| doc.kind(node) == k)
             && self
@@ -104,7 +109,7 @@ impl RuleObj {
 
 impl StopBy {
     /// Whether the search stops after `node`.
-    fn stops_at(&self, doc: &Doc<'_>, node: NodeRef, env: &Env) -> bool {
+    fn stops_at<'r>(&'r self, doc: &Doc<'_>, node: NodeRef, env: &Env<'r>) -> bool {
         match self {
             StopBy::Neighbor => true,
             StopBy::End => false,
@@ -114,7 +119,7 @@ impl StopBy {
 }
 
 impl Relation {
-    fn inside(&self, doc: &Doc<'_>, node: NodeRef, env: &mut Env) -> bool {
+    fn inside<'r>(&'r self, doc: &Doc<'_>, node: NodeRef, env: &mut Env<'r>) -> bool {
         let mut cur = doc.parent(node);
         while let Some(a) = cur {
             if self.rule.matches(doc, a, env) {
@@ -128,7 +133,7 @@ impl Relation {
         false
     }
 
-    fn has(&self, doc: &Doc<'_>, node: NodeRef, env: &mut Env) -> bool {
+    fn has<'r>(&'r self, doc: &Doc<'_>, node: NodeRef, env: &mut Env<'r>) -> bool {
         let mut stack: Vec<NodeRef> = doc.relation_children(node);
         stack.reverse();
         while let Some(c) = stack.pop() {

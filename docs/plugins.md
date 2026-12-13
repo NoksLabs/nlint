@@ -742,6 +742,8 @@ write.
   exits with 2. No suppression comment or `plugin-error` severity hides it.
 - Files larger than 8 MiB are not linted by plugin rules; one note on stderr lists them. Built-in and pattern
   rules still lint them.
+- The plugin host needs about 60 MB of memory per MB of the file being linted for ordinary code, and more for
+  generated code with very short tokens; the 8 MiB limit bounds it.
 - `console.log` output from plugins goes to stderr. Set `NLINT_PLUGIN_STDERR=0` to silence it.
 - Set `NLINT_NODE` to choose the Node binary. By default, `node` is taken from `PATH`.
 

@@ -1,0 +1,11 @@
+{
+  "overrides": [
+    { "files": ["tests/**"], "rules": { "nlint/dbg-macro": "off" } },
+    { "files": ["src/gen/**"], "rules": { "nlint/dbg-macro": "error" } }
+  ],
+  "patterns": [
+    { "id": "local/no-unwrap", "pattern": "$X.unwrap()", "message": "no unwrap outside src", "files": ["examples/**", "tests/**"] },
+    { "id": "local/no-dbg", "pattern": "dbg!($$$A)", "message": "no dbg outside src", "files": ["examples/**", "tests/**"] },
+    { "id": "local/gen-unwrap", "pattern": "$X.unwrap()", "message": "generated code unwraps", "files": ["src/gen/**"] }
+  ]
+}

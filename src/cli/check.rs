@@ -15,18 +15,26 @@
 //! N seconds for an answer (default 30) and 4N for the workspace to load (default 120).
 //! With `--fix`, type-aware rules run in every fix pass, on the text of that pass.
 //!
+//! Threads: without plugins, files are linted on worker threads (`NLINT_THREADS`, 1 to 256,
+//! else one per CPU) and each file's report is rendered as soon as it is linted, so that its
+//! source is dropped early. With plugins, files are linted in order on one thread, as the
+//! plugin host and the type backend serve one call at a time. The report is collected and
+//! written once at the end, in sorted file order, so the output is the same for any number of
+//! threads, and a closed pipe is handled in one place.
+//!
 //! Exit codes: 0 when no error-level diagnostics remain, 1 when some do, 2 on usage, config or
 //! I/O errors, when the plugin host crashed, hung or failed a call, and with `--require-types`
 //! when type-aware rules had to be skipped or type queries timed out.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::config::{self, Config};
-use crate::engine::output::{self, FileReport, Summary};
+use crate::engine::Registry;
+use crate::engine::output::{self, FileReport, Rendered, Summary};
 use crate::engine::plugins;
 use crate::engine::syntax_api::Editions;
-use crate::engine::{Registry, Reported, Severity};
 
 pub const USAGE: &str = "\
 Usage: nlint check [PATHS...] [--fix] [--format text|json] [--config FILE] [--node PATH]
@@ -192,6 +200,13 @@ pub fn run_with(
     err: &mut String,
     types: Option<plugins::Types>,
 ) -> u8 {
+    let threads = match thread_count() {
+        Ok(n) => n,
+        Err(e) => {
+            err.push_str(&format!("nlint: {e}\n"));
+            return 2;
+        }
+    };
     let (config, base) = match find_config(opts, cwd) {
         Ok(c) => c,
         Err(e) => {
@@ -267,81 +282,60 @@ pub fn run_with(
     let mut keep = keep.into_iter();
     files.retain(|_| keep.next().unwrap_or(true));
 
-    // (displayed path, final source, diagnostics)
-    let mut results: Vec<(String, String, Vec<Reported>)> = Vec::new();
+    let shared = Shared {
+        opts,
+        cwd,
+        base: &base,
+        config: &config,
+        registry: &registry,
+    };
+    let mut outcomes = Vec::with_capacity(files.len() + 1);
     if let Some(path) = &config.path {
         let diags = config.check_rule_names(&registry);
         if !diags.is_empty() {
-            results.push((display(path, cwd), config.source.clone(), diags));
+            let report = FileReport {
+                path: &display(path, cwd),
+                source: &config.source,
+                diagnostics: &diags,
+            };
+            outcomes.push(FileOutcome {
+                rendered: render(opts.format, &report),
+                ..FileOutcome::default()
+            });
         }
     }
-    let mut fixed = 0;
-    let mut editions = Editions::default();
-    for file in &files {
-        let shown = display(file, cwd);
-        let source = match fs::read_to_string(file) {
-            Ok(s) => s,
-            Err(e) => {
-                err.push_str(&format!("nlint: {shown}: {}\n", io_message(&e)));
-                io_error = true;
-                continue;
+    // The plugin host and the type backend serve one call at a time, so with plugins the
+    // files are linted in order on this thread. Without plugins nothing is shared but
+    // immutable data, and the files are spread over worker threads.
+    match plugin_host.as_mut() {
+        Some(p) => {
+            let mut editions = Editions::default();
+            for file in &files {
+                outcomes.push(lint_one(file, &shared, &mut editions, Some(p), &mut types));
             }
-        };
-        let rel = relative(file, &base);
-        let settings = config.settings_for(&rel);
-        let target = plugins::FileRef {
-            path: &rel,
-            file,
-            edition: editions.for_file(file),
-        };
-        let p = plugin_host.as_mut();
-        if opts.fix {
-            let r = plugins::lint_and_fix(p, target, &source, &registry, &settings, &mut types);
-            if let Some(why) = &r.rejected {
-                err.push_str(&format!("nlint: {shown}: {why}\n"));
-            }
-            let changed = r.source != source;
-            let written = if changed {
-                fs::write(file, &r.source)
-            } else {
-                Ok(())
-            };
-            // The type backend had the text of the last pass; from here on it reads the disk.
-            types.done(file);
-            if let Err(e) = written {
-                err.push_str(&format!("nlint: cannot write {shown}: {e}\n"));
-                io_error = true;
-                continue;
-            }
-            if changed {
-                fixed += r.fixes_applied;
-            }
-            results.push((shown, r.source, r.diagnostics));
-        } else {
-            let diags = plugins::lint(p, target, &source, &registry, &settings, &mut types);
-            types.done(file);
-            results.push((shown, source, diags));
         }
+        None => outcomes.extend(lint_all(&files, &shared, threads.min(files.len()).max(1))),
     }
 
-    let reports: Vec<FileReport<'_>> = results
-        .iter()
-        .filter(|(_, _, d)| !d.is_empty())
-        .map(|(path, source, diagnostics)| FileReport {
-            path,
-            source,
-            diagnostics,
-        })
-        .collect();
-    let summary = Summary::of(&reports, fixed);
-    out.push_str(&match opts.format {
-        Format::Text => output::text(&reports, summary),
-        Format::Json => output::json(&reports, summary),
-    });
-    let has_errors = reports
-        .iter()
-        .flat_map(|r| r.diagnostics)
-        .any(|(_, s)| *s == Severity::Error);
+    let mut summary = Summary::default();
+    let mut bodies = Vec::with_capacity(outcomes.len());
+    for o in &outcomes {
+        err.push_str(&o.err);
+        io_error |= o.io_error;
+        summary.fixed += o.fixed;
+        summary.errors += o.rendered.errors;
+        summary.warnings += o.rendered.warnings;
+        summary.fixable += o.rendered.fixable;
+        bodies.push(o.rendered.body.as_str());
+    }
+    match opts.format {
+        Format::Text => {
+            out.extend(bodies);
+            out.push_str(&output::text_summary(summary));
+        }
+        Format::Json => out.push_str(&output::json_document(bodies.into_iter(), summary)),
+    }
+    let has_errors = summary.errors > 0;
     // A host crash or failure is not a lint finding: no directive or severity hides it.
     let host_failed = match &plugin_host {
         Some(p) => {
@@ -369,6 +363,165 @@ pub fn run_with(
     } else {
         0
     }
+}
+
+/// One file's result. The source is gone by then: only the rendered report is kept.
+#[derive(Debug, Default)]
+struct FileOutcome {
+    rendered: Rendered,
+    /// Messages for stderr, each ending in a newline.
+    err: String,
+    io_error: bool,
+    /// Fixes applied and written.
+    fixed: usize,
+}
+
+/// What every file of a run needs. All of it is read only, so worker threads share it.
+struct Shared<'a> {
+    opts: &'a Options,
+    cwd: &'a Path,
+    base: &'a Path,
+    config: &'a Config,
+    registry: &'a Registry,
+}
+
+fn render(format: Format, report: &FileReport<'_>) -> Rendered {
+    match format {
+        Format::Text => output::render_text(report),
+        Format::Json => output::render_json(report),
+    }
+}
+
+/// Reads, lints and renders one file; with `--fix`, also fixes it and writes it back.
+fn lint_one(
+    file: &Path,
+    shared: &Shared<'_>,
+    editions: &mut Editions,
+    plugin_host: Option<&mut plugins::Plugins>,
+    types: &mut plugins::Types,
+) -> FileOutcome {
+    let mut o = FileOutcome::default();
+    let shown = display(file, shared.cwd);
+    let source = match fs::read_to_string(file) {
+        Ok(s) => s,
+        Err(e) => {
+            o.err = format!("nlint: {shown}: {}\n", io_message(&e));
+            o.io_error = true;
+            return o;
+        }
+    };
+    let rel = relative(file, shared.base);
+    let settings = shared.config.settings_for(&rel);
+    let target = plugins::FileRef {
+        path: &rel,
+        file,
+        edition: editions.for_file(file),
+    };
+    let registry = shared.registry;
+    let (text, diagnostics) = if shared.opts.fix {
+        let r = plugins::lint_and_fix(plugin_host, target, &source, registry, &settings, types);
+        if let Some(why) = &r.rejected {
+            o.err.push_str(&format!("nlint: {shown}: {why}\n"));
+        }
+        let changed = r.source != source;
+        let written = if changed {
+            fs::write(file, &r.source)
+        } else {
+            Ok(())
+        };
+        // The type backend had the text of the last pass; from here on it reads the disk.
+        types.done(file);
+        if let Err(e) = written {
+            o.err
+                .push_str(&format!("nlint: cannot write {shown}: {e}\n"));
+            o.io_error = true;
+            return o;
+        }
+        if changed {
+            o.fixed = r.fixes_applied;
+        }
+        (r.source, r.diagnostics)
+    } else {
+        let diagnostics = plugins::lint(plugin_host, target, &source, registry, &settings, types);
+        types.done(file);
+        (source, diagnostics)
+    };
+    if !diagnostics.is_empty() {
+        let report = FileReport {
+            path: &shown,
+            source: &text,
+            diagnostics: &diagnostics,
+        };
+        o.rendered = render(shared.opts.format, &report);
+    }
+    o
+}
+
+/// Worker threads for a run without plugins: `NLINT_THREADS` (1 to 256), else the available
+/// parallelism, else 1.
+fn thread_count() -> Result<usize, String> {
+    match std::env::var_os("NLINT_THREADS") {
+        Some(v) => v
+            .to_str()
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|n| (1..=256).contains(n))
+            .ok_or_else(|| {
+                format!(
+                    "NLINT_THREADS: expected a number from 1 to 256, got `{}`",
+                    v.to_string_lossy()
+                )
+            }),
+        None => Ok(std::thread::available_parallelism().map_or(1, |n| n.get())),
+    }
+}
+
+/// Lints `files` without plugins on up to `threads` threads, the calling one included. Each
+/// thread takes the next file index until none is left; the outcomes come back in file order,
+/// so the output does not depend on the thread count. A thread that cannot be started only
+/// means fewer workers; a panic in a worker is passed on to the caller.
+fn lint_all(files: &[PathBuf], shared: &Shared<'_>, threads: usize) -> Vec<FileOutcome> {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut editions = Editions::default();
+        // Only plugin rules use types, so this is never asked.
+        let mut types = plugins::Types::off("no plugins");
+        let mut done = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(file) = files.get(i) else {
+                break;
+            };
+            done.push((i, lint_one(file, shared, &mut editions, None, &mut types)));
+        }
+        done
+    };
+    let mut slots: Vec<Option<FileOutcome>> =
+        std::iter::repeat_with(|| None).take(files.len()).collect();
+    std::thread::scope(|s| {
+        let handles: Vec<_> = (1..threads)
+            .filter_map(|n| {
+                std::thread::Builder::new()
+                    .name(format!("nlint-worker-{n}"))
+                    .stack_size(super::STACK_SIZE)
+                    .spawn_scoped(s, work)
+                    .ok()
+            })
+            .collect();
+        for (i, o) in work() {
+            slots[i] = Some(o);
+        }
+        for h in handles {
+            match h.join() {
+                Ok(done) => {
+                    for (i, o) in done {
+                        slots[i] = Some(o);
+                    }
+                }
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+    });
+    slots.into_iter().map(Option::unwrap_or_default).collect()
 }
 
 /// The type session for this run: `--types`, else `types` in the config (already checked by

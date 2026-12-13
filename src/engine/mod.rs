@@ -17,7 +17,9 @@ pub mod plugins;
 pub mod rules;
 pub mod syntax_api;
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, OnceLock};
 
 pub use rules::{Registry, Rule};
 pub use syntax_api::Kind;
@@ -161,22 +163,83 @@ impl LineIndex {
 
 /// Rule settings for one file: explicit severities over each rule's default, rule options
 /// (top level, then matching overrides) and the configured macros.
-#[derive(Clone, Debug, Default, PartialEq)]
+///
+/// Files whose overrides match the same way share one `Settings` (see
+/// [`crate::config::Config::settings_for`]); cloning it copies four pointers.
+#[derive(Clone, Debug, Default)]
 pub struct Settings {
-    pub severities: HashMap<String, Severity>,
+    pub severities: Arc<HashMap<String, Severity>>,
     /// Options by rule name, from `["warn", options]` settings.
-    pub options: HashMap<String, crate::json::Value>,
+    pub options: Arc<HashMap<String, crate::json::Value>>,
     /// `macros` from `nlint.json` (by body shape): overlaid like the std macros.
-    pub macros: std::sync::Arc<crate::syntax::MacroPaths>,
+    pub macros: Arc<crate::syntax::MacroPaths>,
+    /// The severity of every rule of a registry, by position in [`Registry::rules`], filled
+    /// on first use. Shared by the clones, so it is computed once per distinct settings.
+    resolved: Arc<OnceLock<Resolved>>,
+}
+
+/// [`Settings::resolved`] for one registry, recognised by the address and length of its
+/// rule list.
+#[derive(Debug)]
+struct Resolved {
+    rules: usize,
+    len: usize,
+    severities: Vec<Severity>,
+}
+
+/// Equal when the settings are; the cache of resolved severities is not compared.
+impl PartialEq for Settings {
+    fn eq(&self, other: &Settings) -> bool {
+        self.severities == other.severities
+            && self.options == other.options
+            && self.macros == other.macros
+    }
 }
 
 impl Settings {
+    pub fn new(
+        severities: HashMap<String, Severity>,
+        options: HashMap<String, crate::json::Value>,
+        macros: Arc<crate::syntax::MacroPaths>,
+    ) -> Settings {
+        Settings {
+            severities: Arc::new(severities),
+            options: Arc::new(options),
+            macros,
+            resolved: Arc::default(),
+        }
+    }
+
     pub fn severity(&self, registry: &Registry, rule: &str) -> Severity {
         match self.severities.get(rule) {
             Some(&s) => s,
             None => registry
                 .get(rule)
                 .map_or(Severity::Off, |r| r.meta.default_severity),
+        }
+    }
+
+    /// [`Settings::severity`] of every rule of `registry`, in [`Registry::rules`] order.
+    /// Computed once for the first registry it is asked about; a different registry (one
+    /// run uses only one) gets a fresh list.
+    pub fn resolved(&self, registry: &Registry) -> Cow<'_, [Severity]> {
+        let compute = || -> Vec<Severity> {
+            registry
+                .rules
+                .iter()
+                .map(|r| self.severity(registry, &r.meta.name))
+                .collect()
+        };
+        let (rules, len) = (registry.rules.as_ptr() as usize, registry.rules.len());
+        let cached = self.resolved.get_or_init(|| Resolved {
+            rules,
+            len,
+            severities: compute(),
+        });
+        if cached.rules == rules && cached.len == len {
+            Cow::Borrowed(&cached.severities)
+        } else {
+            Cow::Owned(compute())
         }
     }
 }
@@ -221,12 +284,13 @@ pub fn lint_tree(
     ) -> Extra,
 ) -> Vec<Reported> {
     let tree = &parse.tree;
-    let enabled = |rule: &Rule| settings.severity(registry, &rule.meta.name) != Severity::Off;
+    let severities = settings.resolved(registry);
     let patterns = registry
         .rules
         .iter()
-        .any(|r| matches!(r.check, rules::Check::Pattern(_)) && enabled(r));
-    let (merged, merge_map) = match needs_merge(parse, registry, &enabled)
+        .zip(severities.iter())
+        .any(|(r, &s)| matches!(r.check, rules::Check::Pattern(_)) && s != Severity::Off);
+    let (merged, merge_map) = match needs_merge(parse, registry, &severities)
         .then(|| parse.overlay.merged_with_map(tree))
         .flatten()
     {
@@ -242,22 +306,24 @@ pub fn lint_tree(
         _ => unreachable!("the main index is built when nothing was merged"),
     };
     let mut raw = Vec::new();
-    for rule in &registry.rules {
+    // One view of the file for every pattern rule, made at the first one that runs.
+    let mut doc = None;
+    for (rule, &severity) in registry.rules.iter().zip(severities.iter()) {
         let check = match rule.check {
             rules::Check::Node(check) => check,
             rules::Check::Pattern(i) => {
-                let severity = settings.severity(registry, &rule.meta.name);
                 if severity != Severity::Off
                     && let Some(index) = &index
                 {
-                    let found = crate::pattern::lint(&registry.patterns[i as usize], parse, index);
+                    let doc = doc.get_or_insert_with(|| crate::pattern::Doc::new(parse));
+                    let rule = &registry.patterns[i as usize];
+                    let found = crate::pattern::lint_with(doc, rule, index);
                     raw.extend(found.into_iter().map(|d| (d, severity)));
                 }
                 continue;
             }
             _ => continue,
         };
-        let severity = settings.severity(registry, &rule.meta.name);
         if severity == Severity::Off || !rule.meta.kinds.iter().any(|&k| all_index.is_present(k)) {
             continue;
         }
@@ -306,11 +372,7 @@ pub fn lint_tree(
 /// file (it needs flows, or visits `SOURCE_FILE`), or an enabled node rule that visits a node
 /// kind present in the overlay. Otherwise every visited node is a main-tree node, and the extra
 /// overlay child of a `MACRO_CALL` changes neither its span nor its other children.
-fn needs_merge(
-    parse: &syntax_api::Parse,
-    registry: &Registry,
-    enabled: &dyn Fn(&Rule) -> bool,
-) -> bool {
+fn needs_merge(parse: &syntax_api::Parse, registry: &Registry, severities: &[Severity]) -> bool {
     let overlay = &parse.overlay;
     if overlay.macros.is_empty() {
         return false;
@@ -329,21 +391,25 @@ fn needs_merge(
             .get(k / 64)
             .is_some_and(|w| w & (1 << (k % 64)) != 0)
     };
-    registry.rules.iter().any(|rule| {
-        let walks = match rule.check {
-            rules::Check::Plugin => true,
-            rules::Check::Node(_) => {
-                rule.meta.needs.flows
-                    || rule
-                        .meta
-                        .kinds
-                        .iter()
-                        .any(|&k| k == syntax_api::kinds::SOURCE_FILE || in_overlay(k))
-            }
-            _ => false,
-        };
-        walks && enabled(rule)
-    })
+    registry
+        .rules
+        .iter()
+        .zip(severities)
+        .any(|(rule, &severity)| {
+            let walks = match rule.check {
+                rules::Check::Plugin => true,
+                rules::Check::Node(_) => {
+                    rule.meta.needs.flows
+                        || rule
+                            .meta
+                            .kinds
+                            .iter()
+                            .any(|&k| k == syntax_api::kinds::SOURCE_FILE || in_overlay(k))
+                }
+                _ => false,
+            };
+            walks && severity != Severity::Off
+        })
 }
 
 /// Spans of the comment tokens of `tree`.

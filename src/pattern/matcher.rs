@@ -1,5 +1,6 @@
 //! One view over the main tree and the macro overlay, and the structural matcher.
 
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -73,23 +74,43 @@ impl Links {
 }
 
 /// A parsed file (or pattern) seen as one tree: overlay roots hang under their macro calls.
+///
+/// The links between the overlay and its call sites, and the overlay nodes by kind, are built
+/// on first use, so a rule that finds no candidate in a file builds neither. Share one `Doc`
+/// between the rules of a file to build them once.
 pub struct Doc<'a> {
     pub parse: &'a Parse,
-    links: std::borrow::Cow<'a, Links>,
+    /// Links computed elsewhere (a compiled pattern's), else `own`.
+    shared: Option<&'a Links>,
+    own: OnceCell<Links>,
+    /// Overlay nodes by kind, in id order.
+    overlay_by_kind: OnceCell<HashMap<u16, Vec<NodeId>>>,
+    /// The matcher's stack of child lists, reused from candidate to candidate.
+    scratch: RefCell<Vec<El>>,
 }
 
 impl<'a> Doc<'a> {
     pub fn new(parse: &'a Parse) -> Doc<'a> {
         Doc {
             parse,
-            links: std::borrow::Cow::Owned(Links::new(parse)),
+            shared: None,
+            own: OnceCell::new(),
+            overlay_by_kind: OnceCell::new(),
+            scratch: RefCell::new(Vec::new()),
         }
     }
 
     pub(crate) fn with_links(parse: &'a Parse, links: &'a Links) -> Doc<'a> {
         Doc {
-            parse,
-            links: std::borrow::Cow::Borrowed(links),
+            shared: Some(links),
+            ..Doc::new(parse)
+        }
+    }
+
+    fn links(&self) -> &Links {
+        match self.shared {
+            Some(l) => l,
+            None => self.own.get_or_init(|| Links::new(self.parse)),
         }
     }
 
@@ -149,7 +170,7 @@ impl<'a> Doc<'a> {
                 id,
             }),
             Origin::Overlay => match self.parse.overlay.node_parent[n.id.0 as usize] {
-                NO_PARENT => self.links.parent_of_root.get(&n.id.0).copied(),
+                NO_PARENT => self.links().parent_of_root.get(&n.id.0).copied(),
                 p => Some(NodeRef {
                     origin: Origin::Overlay,
                     id: NodeId(p),
@@ -160,7 +181,10 @@ impl<'a> Doc<'a> {
 
     /// The overlay root for a `MACRO_CALL`, if its arguments were overlaid.
     pub fn overlay_of(&self, call: NodeRef) -> Option<NodeRef> {
-        self.links.root_of_call.get(&call).map(|&id| NodeRef {
+        if self.parse.overlay.macros.is_empty() {
+            return None;
+        }
+        self.links().root_of_call.get(&call).map(|&id| NodeRef {
             origin: Origin::Overlay,
             id,
         })
@@ -172,6 +196,12 @@ impl<'a> Doc<'a> {
     /// `foo($A, $$$R)` matches `foo(1)`.
     pub fn children(&self, n: NodeRef) -> Vec<El> {
         let mut out = Vec::new();
+        self.children_into(n, &mut out);
+        out
+    }
+
+    /// [`Doc::children`], appended to `out`.
+    pub(crate) fn children_into(&self, n: NodeRef, out: &mut Vec<El>) {
         let keep_commas = self.kind(n) == SyntaxKind::TOKEN_TREE;
         let skip_tok = |t: u32| {
             let k = self.parse.tree.token_kind(t);
@@ -212,7 +242,7 @@ impl<'a> Doc<'a> {
                 while child < end_node {
                     let ctoks = o.node_tokens(NodeId(child));
                     while next < ctoks.start && next < toks.end {
-                        push_tok(next, &mut out);
+                        push_tok(next, out);
                         next += 1;
                     }
                     if o.node_kind[child as usize] != SyntaxKind::DOC_COMMENT as u16 {
@@ -225,12 +255,11 @@ impl<'a> Doc<'a> {
                     child = o.node_subtree_end[child as usize];
                 }
                 while next < toks.end {
-                    push_tok(next, &mut out);
+                    push_tok(next, out);
                     next += 1;
                 }
             }
         }
-        out
     }
 
     /// Child nodes for relations (`has`): the structural children, plus the overlay root of a
@@ -273,28 +302,38 @@ impl<'a> Doc<'a> {
                 .collect(),
         };
         let o = &self.parse.overlay;
-        for (i, &k) in o.node_kind.iter().enumerate() {
-            if kind.is_none_or(|want| want.0 == k) {
-                out.push(NodeRef {
-                    origin: Origin::Overlay,
-                    id: NodeId(i as u32),
+        let overlay = |id: u32| NodeRef {
+            origin: Origin::Overlay,
+            id: NodeId(id),
+        };
+        match kind {
+            None => out.extend((0..o.node_kind.len() as u32).map(overlay)),
+            Some(_) if o.node_kind.is_empty() => {}
+            Some(k) => {
+                let by_kind = self.overlay_by_kind.get_or_init(|| {
+                    let mut m: HashMap<u16, Vec<NodeId>> = HashMap::new();
+                    for (i, &k) in o.node_kind.iter().enumerate() {
+                        m.entry(k).or_default().push(NodeId(i as u32));
+                    }
+                    m
                 });
+                if let Some(ids) = by_kind.get(&k.0) {
+                    out.extend(ids.iter().map(|id| overlay(id.0)));
+                }
             }
         }
         out
     }
 
-    /// Non-trivia token texts of an element, for comparing repeated metavariables.
-    fn token_texts(&self, el: El, out: &mut Vec<&'a str>) {
-        let toks = match el {
-            El::Tok(t) => t..t + 1,
-            El::Node(n) => self.tokens(n),
-        };
-        for t in toks {
-            if !self.is_trivia_tok(t) {
-                out.push(self.token_text(t));
-            }
-        }
+    /// Non-trivia token texts of some elements, for comparing repeated metavariables.
+    fn token_texts<'s>(&'s self, els: &'s [El]) -> impl Iterator<Item = &'a str> + 's {
+        els.iter()
+            .flat_map(|&el| match el {
+                El::Tok(t) => t..t + 1,
+                El::Node(n) => self.tokens(n),
+            })
+            .filter(|&t| !self.is_trivia_tok(t))
+            .map(|t| self.token_text(t))
     }
 
     /// Source text spanned by a capture (empty for an empty `$$$`).
@@ -341,11 +380,40 @@ impl<'a> Doc<'a> {
     }
 }
 
-/// Bindings while matching: `(name, capture)`, undone by truncation on backtracking.
-pub(crate) type Env = Vec<(String, Capture)>;
+/// What a metavariable is bound to while matching: one element inline, or any number.
+#[derive(Clone, Debug)]
+pub(crate) enum Bound {
+    One(El),
+    Many(Vec<El>),
+}
+
+impl Bound {
+    fn of(elements: &[El]) -> Bound {
+        match elements {
+            &[one] => Bound::One(one),
+            many => Bound::Many(many.to_vec()),
+        }
+    }
+
+    pub(crate) fn elements(&self) -> &[El] {
+        match self {
+            Bound::One(e) => std::slice::from_ref(e),
+            Bound::Many(v) => v,
+        }
+    }
+}
+
+/// Bindings while matching: `(name, bound)`, with names borrowed from the rule, undone by
+/// truncation on backtracking. Turned into [`Capture`]s only for a match.
+pub(crate) type Env<'r> = Vec<(&'r str, Bound)>;
 
 /// Matches pattern `p` against node `target`, adding bindings to `env`.
-pub(crate) fn match_pattern(p: &Pattern, doc: &Doc<'_>, target: NodeRef, env: &mut Env) -> bool {
+pub(crate) fn match_pattern<'r>(
+    p: &'r Pattern,
+    doc: &Doc<'_>,
+    target: NodeRef,
+    env: &mut Env<'r>,
+) -> bool {
     let pdoc = Doc::with_links(&p.parse, &p.links);
     let m = Matcher {
         p,
@@ -362,14 +430,14 @@ pub(crate) fn match_pattern(p: &Pattern, doc: &Doc<'_>, target: NodeRef, env: &m
 
 struct Matcher<'p, 'd> {
     p: &'p Pattern,
-    pdoc: &'p Doc<'p>,
+    pdoc: &'d Doc<'p>,
     doc: &'d Doc<'d>,
 }
 
-impl Matcher<'_, '_> {
-    fn el(&self, pe: El, te: El, env: &mut Env) -> bool {
+impl<'p> Matcher<'p, '_> {
+    fn el(&self, pe: El, te: El, env: &mut Env<'p>) -> bool {
         if let Some(meta) = self.p.meta(pe) {
-            return self.bind(meta, vec![te], env);
+            return self.bind(meta, &[te], env);
         }
         match (pe, te) {
             (El::Tok(pt), El::Tok(tt)) => self.pdoc.token_text(pt) == self.doc.token_text(tt),
@@ -377,20 +445,22 @@ impl Matcher<'_, '_> {
                 if self.pdoc.kind(pn) != self.doc.kind(tn) {
                     return false;
                 }
+                let ps = self.p.children(pn);
                 // Macro calls with overlaid arguments on both sides: compare the path and the
                 // parsed arguments instead of raw token trees.
                 if self.pdoc.kind(pn) == SyntaxKind::MACRO_CALL
                     && let (Some(pr), Some(tr)) =
                         (self.pdoc.overlay_of(pn), self.doc.overlay_of(tn))
                 {
-                    let path = |d: &Doc<'_>, n: NodeRef| {
-                        d.children(n)
-                            .into_iter()
-                            .find(|e| matches!(e, El::Node(c) if d.kind(*c) == SyntaxKind::PATH))
-                    };
+                    let is_path = |d: &Doc<'_>, e: &El| matches!(e, El::Node(c) if d.kind(*c) == SyntaxKind::PATH);
+                    let target_path = self
+                        .doc
+                        .children(tn)
+                        .into_iter()
+                        .find(|e| is_path(self.doc, e));
                     let mark = env.len();
-                    let ok = match (path(self.pdoc, pn), path(self.doc, tn)) {
-                        (Some(a), Some(b)) => self.el(a, b, env),
+                    let ok = match (ps.iter().find(|e| is_path(self.pdoc, e)), target_path) {
+                        (Some(&a), Some(b)) => self.el(a, b, env),
                         _ => false,
                     } && self.el(El::Node(pr), El::Node(tr), env);
                     if !ok {
@@ -398,21 +468,38 @@ impl Matcher<'_, '_> {
                     }
                     return ok;
                 }
-                let ps = self.pdoc.children(pn);
-                let mut ts = self.doc.children(tn);
-                // Attributes are matched only when the pattern has some (`fn $F() {}` also
-                // matches `#[test] fn t() {}`, as in ast-grep, where they are siblings).
-                let is_attr = |d: &Doc<'_>, e: &El| matches!(e, El::Node(n) if d.kind(*n) == SyntaxKind::ATTR);
-                if !ps.iter().any(|e| is_attr(self.pdoc, e)) {
-                    ts.retain(|e| !is_attr(self.doc, e));
-                }
-                self.seq(&ps, &ts, env)
+                // The target's children go on top of the scratch stack and come off when this
+                // node is done, so deeper calls never move them.
+                let (start, end) = {
+                    let mut stack = self.doc.scratch.borrow_mut();
+                    let start = stack.len();
+                    self.doc.children_into(tn, &mut stack);
+                    // Attributes are matched only when the pattern has some (`fn $F() {}` also
+                    // matches `#[test] fn t() {}`, as in ast-grep, where they are siblings).
+                    if !self.p.has_attr(pn) {
+                        let mut kept = start;
+                        for i in start..stack.len() {
+                            let e = stack[i];
+                            if !matches!(e, El::Node(n) if self.doc.kind(n) == SyntaxKind::ATTR) {
+                                stack[kept] = e;
+                                kept += 1;
+                            }
+                        }
+                        stack.truncate(kept);
+                    }
+                    (start, stack.len())
+                };
+                let ok = self.seq(ps, start..end, env);
+                self.doc.scratch.borrow_mut().truncate(start);
+                ok
             }
             _ => false,
         }
     }
 
-    fn seq(&self, ps: &[El], ts: &[El], env: &mut Env) -> bool {
+    /// Matches the pattern elements `ps` against the target elements `ts`, a range of the
+    /// scratch stack.
+    fn seq(&self, ps: &[El], ts: Range<usize>, env: &mut Env<'p>) -> bool {
         let Some((&first, rest)) = ps.split_first() else {
             return ts.is_empty();
         };
@@ -420,28 +507,26 @@ impl Matcher<'_, '_> {
             && meta.multi
         {
             // The last pattern element takes everything that is left.
-            let range: Box<dyn Iterator<Item = usize>> = if rest.is_empty() {
-                Box::new(std::iter::once(ts.len()))
-            } else {
-                Box::new(0..=ts.len())
-            };
-            for k in range {
+            let from = if rest.is_empty() { ts.end } else { ts.start };
+            for k in from..=ts.end {
                 let mark = env.len();
-                if self.bind(meta, ts[..k].to_vec(), env) && self.seq(rest, &ts[k..], env) {
+                let bound = self.bind(meta, &self.doc.scratch.borrow()[ts.start..k], env);
+                if bound && self.seq(rest, k..ts.end, env) {
                     return true;
                 }
                 env.truncate(mark);
             }
             return false;
         }
-        let Some((&t, trest)) = ts.split_first() else {
+        if ts.is_empty() {
             return false;
-        };
-        if let Some((np, nt)) = self.glued(ps, ts) {
-            return self.seq(&ps[np..], &ts[nt..], env);
         }
+        if let Some((np, nt)) = self.glued(ps, ts.clone()) {
+            return self.seq(&ps[np..], ts.start + nt..ts.end, env);
+        }
+        let t = self.doc.scratch.borrow()[ts.start];
         let mark = env.len();
-        if self.el(first, t, env) && self.seq(rest, trest, env) {
+        if self.el(first, t, env) && self.seq(rest, ts.start + 1..ts.end, env) {
             return true;
         }
         env.truncate(mark);
@@ -452,8 +537,11 @@ impl Matcher<'_, '_> {
     /// main tree has one token per character of `::`, `->` or `>>`, so an overlay node lists
     /// `:` `:` where a pattern written outside a macro has `::` (and the other way round).
     /// Returns how many pattern and target elements spell the same punctuation, when both
-    /// sides start with differing punctuation tokens and the pieces are adjacent tokens.
-    fn glued(&self, ps: &[El], ts: &[El]) -> Option<(usize, usize)> {
+    /// sides start with differing punctuation tokens and the pieces are adjacent tokens. `ts`
+    /// is a range of the scratch stack, as in [`Matcher::seq`].
+    fn glued(&self, ps: &[El], ts: Range<usize>) -> Option<(usize, usize)> {
+        let stack = self.doc.scratch.borrow();
+        let ts = &stack[ts];
         let tok = |xs: &[El], k: usize| match xs.get(k) {
             Some(&El::Tok(t)) => Some(t),
             _ => None,
@@ -492,21 +580,17 @@ impl Matcher<'_, '_> {
         Some((i, j))
     }
 
-    fn bind(&self, meta: &Meta, elements: Vec<El>, env: &mut Env) -> bool {
-        let Some(name) = &meta.name else {
+    fn bind(&self, meta: &'p Meta, elements: &[El], env: &mut Env<'p>) -> bool {
+        let Some(name) = meta.name.as_deref() else {
             return true;
         };
-        if let Some((_, prev)) = env.iter().find(|(n, _)| n == name) {
-            let (mut a, mut b) = (Vec::new(), Vec::new());
-            for &e in &prev.elements {
-                self.doc.token_texts(e, &mut a);
-            }
-            for &e in &elements {
-                self.doc.token_texts(e, &mut b);
-            }
-            return a == b;
+        if let Some((_, prev)) = env.iter().find(|(n, _)| *n == name) {
+            return self
+                .doc
+                .token_texts(prev.elements())
+                .eq(self.doc.token_texts(elements));
         }
-        env.push((name.clone(), Capture { elements }));
+        env.push((name, Bound::of(elements)));
         true
     }
 }

@@ -1,0 +1,51 @@
+$ nlint check
+src/a/a_big.rs:402:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/a/f08.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/a/f16.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/b/f01.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/b/f09.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/b/f17.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/b/inner/f02.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/b/inner/f10.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/b/inner/f18.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/c/deep/er/f04.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/c/deep/er/f12.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/c/deep/er/f20.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/c/f03.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/c/f11.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/c/f19.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/d/f05.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/d/f13.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/d/f21.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/e/x/f06.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/e/x/f14.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/e/x/f22.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/e/y/f07.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/e/y/f15.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/e/y/f23.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+24 problems (0 errors, 24 warnings)
+exit: 0

@@ -1,0 +1,25 @@
+$ nlint check
+examples/a.rs:2:5: warning[local/no-dbg]: no dbg outside src
+examples/a.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+examples/a.rs:2:5: warning[local/no-unwrap]: no unwrap outside src
+examples/z.rs:2:5: warning[local/no-dbg]: no dbg outside src
+examples/z.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+examples/z.rs:2:5: warning[local/no-unwrap]: no unwrap outside src
+src/a.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/gen/b.rs:2:5: error[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/gen/b.rs:2:5: warning[local/gen-unwrap]: generated code unwraps
+src/gen/z.rs:2:5: error[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/gen/z.rs:2:5: warning[local/gen-unwrap]: generated code unwraps
+src/m.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+src/z.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `x`
+tests/t.rs:2:5: warning[local/no-dbg]: no dbg outside src
+tests/t.rs:2:5: warning[local/no-unwrap]: no unwrap outside src
+15 problems (2 errors, 13 warnings)
+exit: 1

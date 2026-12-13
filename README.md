@@ -78,6 +78,8 @@ rules, CI, and what to report back.
 - **Editions.** Each file is parsed with the edition of its crate's `Cargo.toml`.
 - **Parse errors.** A file that does not parse gets one `parse-error` warning, and rules still run on the
   recovered tree. Set `"parse-error"` to `"error"` or `"off"` in `rules` to change it.
+- **Threads.** When the config has no plugins, files are linted in parallel, one thread per CPU. Set
+  `NLINT_THREADS=N` (1 to 256) to choose the number. Output and exit codes do not depend on it.
 
 ## Install details
 
