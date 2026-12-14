@@ -1,7 +1,7 @@
 # nlint Agent Instructions
 
 nlint is a lightweight, type-aware linter for Rust with pattern rules and a plugin system written in TypeScript.
-It is open source (Apache-2.0); everything in it is public.
+It is open source (MIT); everything in it is public.
 
 ## Hard rules (STRICT)
 

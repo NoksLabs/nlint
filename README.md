@@ -113,5 +113,5 @@ gh attestation verify nlint-x86_64-unknown-linux-musl --repo NoksLabs/nlint
 
 ## License
 
-Apache License 2.0, copyright NoksLabs LTD; see [LICENSE](LICENSE). Code ported from rust-analyzer is credited
+MIT License, copyright NoksLabs LTD; see [LICENSE](LICENSE). Code ported from rust-analyzer is credited
 in [NOTICE](NOTICE).
