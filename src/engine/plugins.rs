@@ -91,9 +91,92 @@ pub struct Plugins {
     base: PathBuf,
     /// Patterns compiled for `ctx.matches`, kept across files.
     patterns: PatternCache,
+    /// How to start another host with the same plugins and options.
+    spawner: Arc<Spawner>,
+}
+
+/// Starts further hosts like the one [`load`] started, so that a run can lint files on several
+/// threads with one host each.
+pub struct Spawner {
+    opts: host::Options,
+    init: Value,
+    configure: Value,
+    /// The `rules` of the first host's `init` answer.
+    rules: Value,
+    base: PathBuf,
+}
+
+impl Spawner {
+    /// A new host with the plugins loaded and configured. `Err` when it cannot be started or
+    /// does not offer the same rules as the first one.
+    pub fn start(self: &Arc<Spawner>) -> Result<Plugins, String> {
+        let mut host = Host::start_another(&self.opts)?;
+        let init = host.call("init", self.init.clone(), &mut no_requests)?;
+        if init.get("rules") != Some(&self.rules) {
+            return Err("the plugins did not load the same rules again".to_string());
+        }
+        host.call("configure", self.configure.clone(), &mut no_requests)?;
+        Ok(Plugins::new(host, Arc::clone(self)))
+    }
+}
+
+/// Answers the host's requests during `init` and `configure`, when there is no file.
+fn no_requests(method: &str, _: &Value) -> Result<Value, String> {
+    Err(format!("`{method}` is not available during init"))
+}
+
+/// What [`Plugins::failures`] and [`Plugins::note`] hold about some files, taken out with
+/// [`Plugins::take_report`] and put back with [`Plugins::absorb`].
+#[derive(Debug, Default)]
+pub struct Report {
+    failures: Vec<String>,
+    too_large: Vec<String>,
 }
 
 impl Plugins {
+    fn new(host: Host, spawner: Arc<Spawner>) -> Plugins {
+        Plugins {
+            host,
+            send_tree: true,
+            crashed: false,
+            failures: Vec::new(),
+            too_large: Vec::new(),
+            max_file_bytes: MAX_FILE_BYTES,
+            base: spawner.base.clone(),
+            patterns: PatternCache::default(),
+            spawner,
+        }
+    }
+
+    /// Starts more hosts like this one.
+    pub fn spawner(&self) -> Arc<Spawner> {
+        Arc::clone(&self.spawner)
+    }
+
+    /// The host crashed or hung, so plugin rules are skipped from now on.
+    pub fn crashed(&self) -> bool {
+        self.crashed
+    }
+
+    /// Skips plugin rules from now on, as after a crash: another host of the run crashed.
+    pub fn set_crashed(&mut self) {
+        self.crashed = true;
+    }
+
+    /// Takes out the failures and skipped files recorded since the last call.
+    pub fn take_report(&mut self) -> Report {
+        Report {
+            failures: std::mem::take(&mut self.failures),
+            too_large: std::mem::take(&mut self.too_large),
+        }
+    }
+
+    /// Adds what [`Plugins::take_report`] took out of this or another host.
+    pub fn absorb(&mut self, report: Report) {
+        self.failures.extend(report.failures);
+        self.too_large.extend(report.too_large);
+    }
+
     /// Host crashes, hangs and failed calls, in order, as `error:` lines for stderr. Any of
     /// them makes the run fail with exit 2.
     pub fn failures(&self) -> &[String] {
@@ -210,9 +293,8 @@ pub fn load(
             Value::Array(kind_names().into_iter().map(Value::from).collect()),
         ),
     ]);
-    let no_requests = &mut |m: &str, _: &Value| Err(format!("`{m}` is not available during init"));
     let init = host
-        .call("init", params, no_requests)
+        .call("init", params.clone(), &mut no_requests)
         .map_err(|e| format!("the plugin host failed to start: {}", scrub(&e, base)))?;
 
     for err in init.get("errors").and_then(Value::as_array).unwrap_or(&[]) {
@@ -254,20 +336,18 @@ pub fn load(
         return Err(errors.join("\n"));
     }
     let configure = Value::object([("rules", Value::Object(options))]);
-    host.call("configure", configure, no_requests)
+    host.call("configure", configure.clone(), &mut no_requests)
         .map_err(|e| format!("the plugin host failed: {}", scrub(&e, base)))?;
+    let spawner = Arc::new(Spawner {
+        opts: opts.clone(),
+        init: params,
+        configure,
+        rules: init.get("rules").cloned().unwrap_or(Value::Null),
+        base: crate::types::text::normalize(base),
+    });
     Ok(Loaded {
         registry,
-        plugins: Some(Plugins {
-            host,
-            send_tree: true,
-            crashed: false,
-            failures: Vec::new(),
-            too_large: Vec::new(),
-            max_file_bytes: MAX_FILE_BYTES,
-            base: crate::types::text::normalize(base),
-            patterns: PatternCache::default(),
-        }),
+        plugins: Some(Plugins::new(host, spawner)),
     })
 }
 

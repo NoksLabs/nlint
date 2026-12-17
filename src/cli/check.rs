@@ -15,10 +15,11 @@
 //! N seconds for an answer (default 30) and 4N for the workspace to load (default 120).
 //! With `--fix`, type-aware rules run in every fix pass, on the text of that pass.
 //!
-//! Threads: without plugins, files are linted on worker threads (`NLINT_THREADS`, 1 to 256,
-//! else one per CPU) and each file's report is rendered as soon as it is linted, so that its
-//! source is dropped early. With plugins, files are linted in order on one thread, as the
-//! plugin host and the type backend serve one call at a time. The report is collected and
+//! Threads: files are linted on worker threads (`NLINT_THREADS`, 1 to 256, else one per CPU)
+//! and each file's report is rendered as soon as it is linted, so that its source is dropped
+//! early. With plugins, each thread has its own plugin host, at most [`MAX_PLUGIN_HOSTS`], and
+//! without `NLINT_THREADS` small runs use one. With `--fix`, or when a type-aware rule is
+//! enabled, plugin runs stay in order on one thread. The report is collected and
 //! written once at the end, in sorted file order, so the output is the same for any number of
 //! threads, and a closed pipe is handled in one place.
 //!
@@ -304,21 +305,25 @@ pub fn run_with(
             });
         }
     }
-    // The plugin host and the type backend serve one call at a time, so with plugins the
-    // files are linted in order on this thread. Without plugins nothing is shared but
-    // immutable data, and the files are spread over worker threads.
-    match plugin_host.as_mut() {
-        Some(p) => {
-            let mut editions = Editions::default();
-            for file in &files {
-                outcomes.push(lint_one(file, &shared, &mut editions, Some(p), &mut types));
-            }
-        }
-        None => outcomes.extend(lint_all(&files, &shared, threads.min(files.len()).max(1))),
-    }
+    let workers = match plugin_host {
+        Some(_) => plugin_host_count(&files, &shared, threads),
+        None => threads.count.min(files.len()).max(1),
+    };
+    outcomes.extend(lint_all(
+        &files,
+        &shared,
+        workers,
+        plugin_host.as_mut(),
+        &mut types,
+    ));
 
     let mut summary = Summary::default();
     let mut bodies = Vec::with_capacity(outcomes.len());
+    for o in &mut outcomes {
+        if let Some(p) = plugin_host.as_mut() {
+            p.absorb(std::mem::take(&mut o.plugins));
+        }
+    }
     for o in &outcomes {
         err.push_str(&o.err);
         io_error |= o.io_error;
@@ -374,6 +379,8 @@ struct FileOutcome {
     io_error: bool,
     /// Fixes applied and written.
     fixed: usize,
+    /// Plugin host failures and skipped files.
+    plugins: plugins::Report,
 }
 
 /// What every file of a run needs. All of it is read only, so worker threads share it.
@@ -457,43 +464,136 @@ fn lint_one(
     o
 }
 
-/// Worker threads for a run without plugins: `NLINT_THREADS` (1 to 256), else the available
-/// parallelism, else 1.
-fn thread_count() -> Result<usize, String> {
+/// The most plugin hosts of one run. Each is a Node process, so more of them cost memory and
+/// startup time.
+const MAX_PLUGIN_HOSTS: usize = 8;
+
+/// Unless `NLINT_THREADS` is set, one more plugin host is started for each this many bytes of
+/// source. Below that, starting the host takes longer than it saves.
+const BYTES_PER_PLUGIN_HOST: u64 = 2 * 1024 * 1024;
+
+/// The number of worker threads to use.
+#[derive(Clone, Copy, Debug)]
+struct Threads {
+    count: usize,
+    /// Set with `NLINT_THREADS`.
+    chosen: bool,
+}
+
+/// `NLINT_THREADS` (1 to 256), else the available parallelism, else 1.
+fn thread_count() -> Result<Threads, String> {
     match std::env::var_os("NLINT_THREADS") {
         Some(v) => v
             .to_str()
             .and_then(|s| s.parse::<usize>().ok())
             .filter(|n| (1..=256).contains(n))
+            .map(|count| Threads {
+                count,
+                chosen: true,
+            })
             .ok_or_else(|| {
                 format!(
                     "NLINT_THREADS: expected a number from 1 to 256, got `{}`",
                     v.to_string_lossy()
                 )
             }),
-        None => Ok(std::thread::available_parallelism().map_or(1, |n| n.get())),
+        None => Ok(Threads {
+            count: std::thread::available_parallelism().map_or(1, |n| n.get()),
+            chosen: false,
+        }),
     }
 }
 
-/// Lints `files` without plugins on up to `threads` threads, the calling one included. Each
-/// thread takes the next file index until none is left; the outcomes come back in file order,
-/// so the output does not depend on the thread count. A thread that cannot be started only
-/// means fewer workers; a panic in a worker is passed on to the caller.
-fn lint_all(files: &[PathBuf], shared: &Shared<'_>, threads: usize) -> Vec<FileOutcome> {
+/// How many plugin hosts, each on its own thread, lint `files`.
+///
+/// One with `--fix`, because files after a host crash must not be fixed by plugin rules and a
+/// written file cannot be taken back, and one when a type-aware rule is enabled for some file,
+/// because the type backend is a single session.
+fn plugin_host_count(files: &[PathBuf], shared: &Shared<'_>, threads: Threads) -> usize {
+    let max = threads.count.min(files.len()).min(MAX_PLUGIN_HOSTS);
+    if max <= 1 || shared.opts.fix {
+        return 1;
+    }
+    let wanted = if threads.chosen {
+        max
+    } else {
+        let bytes: u64 = files
+            .iter()
+            .filter_map(|f| fs::metadata(f).ok())
+            .map(|m| m.len())
+            .sum();
+        max.min(usize::try_from(bytes / BYTES_PER_PLUGIN_HOST).map_or(max, |n| n + 1))
+    };
+    let types_needed = || {
+        shared.registry.rules.iter().any(|r| r.meta.needs.types)
+            && files.iter().any(|f| {
+                let settings = shared.config.settings_for(&relative(f, shared.base));
+                plugins::needs_types(shared.registry, &settings)
+            })
+    };
+    if wanted > 1 && types_needed() {
+        1
+    } else {
+        wanted
+    }
+}
+
+/// Lints `files` on up to `threads` threads, the calling one included. Each thread takes the
+/// next file index until none is left; the outcomes come back in file order, so the output
+/// does not depend on the thread count. A thread that cannot be started only means fewer
+/// workers; a panic in a worker is passed on to the caller.
+///
+/// With plugins, the calling thread uses `plugin_host` and every other thread starts its own
+/// host; one that does not start only means fewer workers too. When a host crashes, plugin
+/// rules are skipped for all files after the one it crashed on, as with a single host: results
+/// that other hosts already have for those files are dropped and the files are linted again
+/// without plugin rules. `types` is used by the calling thread only, so `threads` must be 1
+/// when type-aware rules are enabled.
+fn lint_all(
+    files: &[PathBuf],
+    shared: &Shared<'_>,
+    threads: usize,
+    mut plugin_host: Option<&mut plugins::Plugins>,
+    types: &mut plugins::Types,
+) -> Vec<FileOutcome> {
     let next = AtomicUsize::new(0);
-    let work = || {
+    // The first file a plugin host crashed on.
+    let crashed_at = AtomicUsize::new(usize::MAX);
+    let spawner = plugin_host.as_ref().map(|p| p.spawner());
+    let work = |mut host: Option<&mut plugins::Plugins>, types: &mut plugins::Types| {
         let mut editions = Editions::default();
-        // Only plugin rules use types, so this is never asked.
-        let mut types = plugins::Types::off("no plugins");
         let mut done = Vec::new();
         loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some(file) = files.get(i) else {
                 break;
             };
-            done.push((i, lint_one(file, shared, &mut editions, None, &mut types)));
+            if i > crashed_at.load(Ordering::Relaxed) {
+                break;
+            }
+            let mut o = lint_one(file, shared, &mut editions, host.as_deref_mut(), types);
+            let mut crashed = false;
+            if let Some(p) = host.as_deref_mut() {
+                o.plugins = p.take_report();
+                crashed = p.crashed();
+            }
+            done.push((i, o));
+            if crashed {
+                crashed_at.fetch_min(i, Ordering::Relaxed);
+                break;
+            }
         }
         done
+    };
+    let worker = || {
+        let mut types = plugins::Types::off("no type-aware rules");
+        match &spawner {
+            None => work(None, &mut types),
+            Some(s) => match s.start() {
+                Ok(mut p) => work(Some(&mut p), &mut types),
+                Err(_) => Vec::new(),
+            },
+        }
     };
     let mut slots: Vec<Option<FileOutcome>> =
         std::iter::repeat_with(|| None).take(files.len()).collect();
@@ -503,11 +603,11 @@ fn lint_all(files: &[PathBuf], shared: &Shared<'_>, threads: usize) -> Vec<FileO
                 std::thread::Builder::new()
                     .name(format!("nlint-worker-{n}"))
                     .stack_size(super::STACK_SIZE)
-                    .spawn_scoped(s, work)
+                    .spawn_scoped(s, worker)
                     .ok()
             })
             .collect();
-        for (i, o) in work() {
+        for (i, o) in work(plugin_host.as_deref_mut(), types) {
             slots[i] = Some(o);
         }
         for h in handles {
@@ -521,6 +621,16 @@ fn lint_all(files: &[PathBuf], shared: &Shared<'_>, threads: usize) -> Vec<FileO
             }
         }
     });
+    let crashed_at = crashed_at.into_inner();
+    if let Some(p) = plugin_host
+        && crashed_at < files.len()
+    {
+        p.set_crashed();
+        let mut editions = Editions::default();
+        for (i, file) in files.iter().enumerate().skip(crashed_at + 1) {
+            slots[i] = Some(lint_one(file, shared, &mut editions, Some(&mut *p), types));
+        }
+    }
     slots.into_iter().map(Option::unwrap_or_default).collect()
 }
 

@@ -1,0 +1,31 @@
+$ nlint check
+src/f01.rs:1:1: warning[crash/exit]: seen src/f01.rs
+src/f01.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f02.rs:1:1: warning[crash/exit]: seen src/f02.rs
+src/f02.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f03.rs:1:1: warning[crash/exit]: seen src/f03.rs
+src/f03.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f04.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f05.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f06.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f07.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f08.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f09.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f10.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f11.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f12.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+15 problems (0 errors, 15 warnings)
+stderr: nlint: error: the plugin host stopped while linting src/f04.rs: the plugin host exited (exit code 70): nlint plugin host: plugin worker exited with code 3; plugin rules were skipped for the rest of the run
+exit: 2

@@ -99,6 +99,10 @@ jobs:
           cargo run --locked --quiet -- dev check --golden tests/golden/flow/check
       - name: Golden tests (plugins)
         run: cargo run --locked --quiet -- dev plugins --golden tests/golden/plugins
+      - name: Golden tests (plugins, several hosts)
+        env:
+          NLINT_THREADS: "4"
+        run: cargo run --locked --quiet -- dev plugins --golden tests/golden/plugins
       - name: Golden tests (language server)
         run: cargo run --locked --quiet -- dev lsp --golden tests/golden/lsp
       - name: Plugins refuse an old Node

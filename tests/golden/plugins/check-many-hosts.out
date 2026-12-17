@@ -1,0 +1,39 @@
+$ nlint check
+src/f01.rs:1:1: warning[slow/seen]: seen src/f01.rs
+src/f01.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f02.rs:1:1: warning[slow/seen]: seen src/f02.rs
+src/f02.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f03.rs:1:1: warning[slow/seen]: seen src/f03.rs
+src/f03.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f04.rs:1:1: warning[slow/seen]: seen src/f04.rs
+src/f04.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f05.rs:1:1: error[plugin-error]: rule `slow/seen` threw: Error: on purpose (slow.ts:14:52)
+src/f05.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f06.rs:1:1: warning[slow/seen]: seen src/f06.rs
+src/f06.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f07.rs:1:1: warning[slow/seen]: seen src/f07.rs
+src/f07.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f08.rs:1:1: warning[slow/seen]: seen src/f08.rs
+src/f08.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f09.rs:1:1: warning[slow/seen]: seen src/f09.rs
+src/f09.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f10.rs:1:1: warning[slow/seen]: seen src/f10.rs
+src/f10.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f11.rs:1:1: warning[slow/seen]: seen src/f11.rs
+src/f11.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+src/f12.rs:1:1: warning[slow/seen]: seen src/f12.rs
+src/f12.rs:2:5: warning[nlint/dbg-macro]: `dbg!` left in the code
+  suggestion: replace with `1`
+24 problems (1 error, 23 warnings)
+exit: 1

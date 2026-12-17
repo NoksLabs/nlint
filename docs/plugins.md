@@ -727,6 +727,17 @@ A directive that names a rule which did not run on the file is never reported un
 nothing is known about what it suppresses: a type-aware rule without types (or in the later passes of
 `nlint fix`), plugin rules after a host failure, or a rule that threw.
 
+## Parallel runs
+
+On large code bases, `nlint check` starts several plugin hosts (Node processes) and lints files on all of them at
+once: one more host for every 2 MiB of Rust source, up to one per CPU and at most 8. `NLINT_THREADS=N` chooses the
+number instead, still at most 8; `NLINT_THREADS=1` uses a single host.
+
+- Each host loads your plugins once and lints some of the files, in no fixed order. Do not collect data across
+  files in module-level variables: a host sees only its own files. A module-level cache is fine.
+- The report is in file order and does not depend on the number of hosts.
+- `nlint fix`, `nlint lsp` and runs where a type-aware rule is enabled use a single host.
+
 ## Trust
 
 Plugins run in Node with your full user permissions: they can read and write files, start processes and use
@@ -740,12 +751,12 @@ write.
 - A rule that throws, or reports a span outside the file, is reported as a `plugin-error` diagnostic for that
   file; other rules still run.
 - A plugin host that crashes (for example a plugin calls `process.exit`) or stops answering for 60 seconds is
-  not a lint finding: nlint prints an `error:` line on stderr, skips plugin rules for the rest of the run, and
-  exits with 2. No suppression comment or `plugin-error` severity hides it.
+  not a lint finding: nlint prints an `error:` line on stderr, skips plugin rules for the files after that one,
+  and exits with 2. No suppression comment or `plugin-error` severity hides it.
 - Files larger than 8 MiB are not linted by plugin rules; one note on stderr lists them. Built-in and pattern
   rules still lint them.
 - The plugin host needs about 60 MB of memory per MB of the file being linted for ordinary code, and more for
-  generated code with very short tokens; the 8 MiB limit bounds it.
+  generated code with very short tokens; the 8 MiB limit bounds it. This is per host in [parallel runs](#parallel-runs).
 - `console.log` output from plugins goes to stderr. Set `NLINT_PLUGIN_STDERR=0` to silence it.
 - Set `NLINT_NODE` to choose the Node binary. By default, `node` is taken from `PATH`.
 

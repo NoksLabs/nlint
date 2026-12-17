@@ -376,13 +376,22 @@ impl Host {
     pub fn start(opts: &Options) -> Result<Host, String> {
         let node = find_node(opts.node.as_deref())?;
         check_node(&node)?;
+        Host::spawn(&node, opts)
+    }
+
+    /// [`Host::start`] for another host of the same run: the Node version is not checked again.
+    pub fn start_another(opts: &Options) -> Result<Host, String> {
+        Host::spawn(&find_node(opts.node.as_deref())?, opts)
+    }
+
+    fn spawn(node: &Path, opts: &Options) -> Result<Host, String> {
         let script = install_script()?;
         let remove_private = |script: &Script| {
             if let Some(d) = &script.private_dir {
                 let _ = std::fs::remove_dir_all(d);
             }
         };
-        let spawned = Command::new(&node)
+        let spawned = Command::new(node)
             .arg("--disable-warning=ExperimentalWarning")
             .arg(&script.path)
             .stdin(Stdio::piped())
